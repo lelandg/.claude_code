@@ -321,9 +321,10 @@ python3 /path/to/.claude_code/tools/council/council.py review --repo "$R" --memb
 S='{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
 mkdir -p "$O/neon"
 ( cd "$O/tree" && agy --model gemini-4-neon-high --mode plan --sandbox --settings "$S" --add-dir "$O/tree" --add-dir "$O" --print-timeout 1800s -p="$(cat "$O/prompt.md")" > "$O/neon/result.md" 2> "$O/neon/err.txt" )
-# the runner's own check: complete JSON, known verdict, about this commit
-python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(0, open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' \
-  /path/to/.claude_code/tools/council "$O/neon/result.md" "$(git -C "$R" rev-parse HEAD)" \
+agy_status=$?
+# the runner's own check: exit status, complete JSON, known verdict, this commit
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(int(sys.argv[4]), open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' \
+  /path/to/.claude_code/tools/council "$O/neon/result.md" "$(git -C "$R" rev-parse HEAD)" "$agy_status" \
   || { echo "Neon review FAILED:"; cat "$O/neon/err.txt"; }
 ```
 
@@ -339,9 +340,10 @@ New-Item -ItemType Directory -Force "$O\neon" | Out-Null
 Push-Location "$O\tree"
 agy --model gemini-4-neon-high --mode plan --sandbox --settings $S --add-dir "$O\tree" --add-dir $O --print-timeout 1800s -p="$(Get-Content -Raw "$O\prompt.md")" > "$O\neon\result.md" 2> "$O\neon\err.txt"
 Pop-Location
-# the runner's own check: complete JSON, known verdict, about this commit
-python -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(0, open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' `
-  C:\path\to\.claude_code\tools\council "$O\neon\result.md" (git -C $R rev-parse HEAD)
+$agyStatus = $LASTEXITCODE
+# the runner's own check: exit status, complete JSON, known verdict, this commit
+python -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(int(sys.argv[4]), open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' `
+  C:\path\to\.claude_code\tools\council "$O\neon\result.md" (git -C $R rev-parse HEAD) $agyStatus
 if ($LASTEXITCODE -ne 0) { 'Neon review FAILED:'; Get-Content "$O\neon\err.txt" }
 ```
 
@@ -374,7 +376,10 @@ agent CLI loads by itself (the runner's `AUTOLOADED` list:
 `.gemini/`, `.copilot/`):
 remove each path, file or whole folder, then
 `git -C <new folder> checkout <remote>/<base> -- <path>` where the base has
-it (a checkout alone leaves files the change added inside a folder). Otherwise the change can rewrite its
+it (a checkout alone leaves files the change added inside a folder). Check
+each path component without following links first (`test -L`): if one is a
+symlink, delete just the link (`rm -- <link>`) and go no further down that
+path, so the removal cannot reach outside the worktree. Otherwise the change can rewrite its
 own reviewer's instructions. Never do this in your own working tree. `<base>` is the PR's real base branch (`main`,
 `master`, ...), never assumed; stop if the fetch or the diff fails, because
 an empty diff still produces an answer.

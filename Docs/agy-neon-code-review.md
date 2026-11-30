@@ -106,9 +106,10 @@ mkdir -p "$O/neon"
   --print-timeout 1800s \
   -p="$(cat "$O/prompt.md")" \
   > "$O/neon/result.md" 2> "$O/neon/err.txt" )
-# the runner's own check: complete JSON, known verdict, about this commit
-python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(0, open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' \
-  /path/to/.claude_code/tools/council "$O/neon/result.md" "$(git -C "$R" rev-parse HEAD)" \
+agy_status=$?
+# the runner's own check: exit status, complete JSON, known verdict, this commit
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(int(sys.argv[4]), open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' \
+  /path/to/.claude_code/tools/council "$O/neon/result.md" "$(git -C "$R" rev-parse HEAD)" "$agy_status" \
   || { echo "Neon review FAILED:"; cat "$O/neon/err.txt"; }
 ```
 
@@ -131,9 +132,10 @@ agy --model gemini-4-neon-high --mode plan --sandbox --settings $S `
   -p="$(Get-Content -Raw "$O\prompt.md")" `
   > "$O\neon\result.md" 2> "$O\neon\err.txt"
 Pop-Location
-# the runner's own check: complete JSON, known verdict, about this commit
-python -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(0, open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' `
-  C:\path\to\.claude_code\tools\council "$O\neon\result.md" (git -C $R rev-parse HEAD)
+$agyStatus = $LASTEXITCODE
+# the runner's own check: exit status, complete JSON, known verdict, this commit
+python -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(int(sys.argv[4]), open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' `
+  C:\path\to\.claude_code\tools\council "$O\neon\result.md" (git -C $R rev-parse HEAD) $agyStatus
 if ($LASTEXITCODE -ne 0) { 'Neon review FAILED:'; Get-Content "$O\neon\err.txt" }
 ```
 
@@ -160,7 +162,12 @@ If `tools/council/council.py` is unavailable:
    remove each path, file or whole folder, then
    `git -C <checkout-dir> checkout <remote>/<base> -- <path>` where the base
    has it. Removing first matters for folders: a checkout alone leaves files
-   the change added inside `.codex/`, `.gemini/` or `.copilot/`. Otherwise the change can
+   the change added inside `.codex/`, `.gemini/` or `.copilot/`. Check every
+   component of each path without following links first (`test -L` in bash,
+   `(Get-Item -Force <p>).LinkType` in pwsh): if one is a symlink, delete
+   the link itself (`rm -- <link>`, no trailing slash, never `-r` through it)
+   and go no further down that path, or the removal can delete files outside
+   the worktree. Otherwise the change can
    rewrite its own reviewer's instructions. Never do this in your own
    working tree.
 3. Write a self-contained read-only prompt naming `change.diff`, `commits.txt`,
