@@ -301,7 +301,9 @@ below ran end to end from an untrusted directory and returned a review):
   `"deny":["command(*)"]` beside the allow rule (measured 2026-11-30).
 - **A denied tool exits 0 with an empty `result.md`**, the refusal on stderr.
   Empty output is a failed review, never "no findings": capture stderr and
-  check the size.
+  check that `result.md` holds the verdict JSON (`"verdict"`). A run cut
+  short leaves a partial reply, which is not empty but is still a failed
+  review.
 - **The prompt is an argument, not stdin.** `-p` reads the next token as the
   prompt; piping into it exits 2. Use `-p="<text>"`, with the text read from
   a file.
@@ -319,10 +321,11 @@ python3 /path/to/.claude_code/tools/council/council.py review --repo "$R" --memb
 S='{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
 mkdir -p "$O/neon"
 ( cd "$O/tree" && agy --model gemini-4-neon-high --mode plan --sandbox --settings "$S" --add-dir "$O/tree" --add-dir "$O" --print-timeout 1800s -p="$(cat "$O/prompt.md")" > "$O/neon/result.md" 2> "$O/neon/err.txt" )
-test -s "$O/neon/result.md" || { echo "Neon review FAILED:"; cat "$O/neon/err.txt"; }
+grep -q '"verdict"' "$O/neon/result.md" || { echo "Neon review FAILED (no verdict JSON: empty or cut-short reply):"; cat "$O/neon/err.txt"; }
 ```
 
-PowerShell 7 (`pwsh`; Windows PowerShell 5.1 strips the `"` inside `$S`):
+PowerShell 7.3+ (`pwsh`; Windows PowerShell 5.1 and 7.0-7.2 strip the `"`
+inside `$S`; never set `$PSNativeCommandArgumentPassing = 'Legacy'`):
 
 ```powershell
 $R = 'D:\abs\path\to\repo'; $O = 'C:\abs\scratch\neon-run'
@@ -333,7 +336,7 @@ New-Item -ItemType Directory -Force "$O\neon" | Out-Null
 Push-Location "$O\tree"
 agy --model gemini-4-neon-high --mode plan --sandbox --settings $S --add-dir "$O\tree" --add-dir $O --print-timeout 1800s -p="$(Get-Content -Raw "$O\prompt.md")" > "$O\neon\result.md" 2> "$O\neon\err.txt"
 Pop-Location
-if ((Get-Item "$O\neon\result.md").Length -eq 0) { 'Neon review FAILED:'; Get-Content "$O\neon\err.txt" }
+if (-not (Select-String -Quiet -SimpleMatch '"verdict"' -Path "$O\neon\result.md")) { 'Neon review FAILED (no verdict JSON: empty or cut-short reply):'; Get-Content "$O\neon\err.txt" }
 ```
 
 The dry run calls nobody. It writes `change.diff`, `commits.txt`, the filled
@@ -355,10 +358,17 @@ base and head, and the rule files that bind the change (the `{{FIELDS}}` of
 pass `--add-dir` for a clean checkout of the head commit, that folder,
 `~/.config/agents` and `~/.claude/instructions`. The checkout must hold
 exactly the commit the diff describes: a working tree with uncommitted
-edits would be read as if it were the change, so use one where
-`git status` is clean, or a detached one made for the review
+edits would be read as if it were the change, so use a detached one made for the review
 (`git -C <repo> worktree add --detach <new folder> HEAD`, removed
-afterwards). `<base>` is the PR's real base branch (`main`,
+afterwards). In it, put back the base branch's version of every file an
+agent CLI loads by itself (the runner's `AUTOLOADED` list:
+`AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`,
+`.github/copilot-instructions.md`, `.claude/settings.json`,
+`.claude/settings.local.json`, `.mcp.json`, `.vscode/mcp.json`, `.codex/`,
+`.gemini/`, `.copilot/`):
+`git -C <new folder> checkout <remote>/<base> -- <path>` where the base has
+the path, delete it where it doesn't. Otherwise the change can rewrite its
+own reviewer's instructions. Never do this in your own working tree. `<base>` is the PR's real base branch (`main`,
 `master`, ...), never assumed; stop if the fetch or the diff fails, because
 an empty diff still produces an answer.
 

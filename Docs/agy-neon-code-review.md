@@ -106,13 +106,15 @@ mkdir -p "$O/neon"
   --print-timeout 1800s \
   -p="$(cat "$O/prompt.md")" \
   > "$O/neon/result.md" 2> "$O/neon/err.txt" )
-test -s "$O/neon/result.md" || { echo "Neon review FAILED:"; cat "$O/neon/err.txt"; }
+grep -q '"verdict"' "$O/neon/result.md" || { echo "Neon review FAILED (no verdict JSON: empty or cut-short reply):"; cat "$O/neon/err.txt"; }
 ```
 
-### PowerShell 7 (`pwsh`, Windows)
+### PowerShell 7.3+ (`pwsh`, Windows)
 
-Windows PowerShell 5.1 strips the embedded `"` from `$S` when it passes
-it to a native command, so `agy` gets broken JSON. Run this in `pwsh`.
+Windows PowerShell 5.1, and PowerShell 7.0-7.2 by default, strip the
+embedded `"` from `$S` when they pass it to a native command, so `agy` gets
+broken JSON. Run this in `pwsh` 7.3 or later, and don't set
+`$PSNativeCommandArgumentPassing = 'Legacy'`.
 
 ```powershell
 $R = 'C:\abs\path\to\repo'; $O = 'C:\abs\scratch\neon-run'
@@ -126,7 +128,7 @@ agy --model gemini-4-neon-high --mode plan --sandbox --settings $S `
   -p="$(Get-Content -Raw "$O\prompt.md")" `
   > "$O\neon\result.md" 2> "$O\neon\err.txt"
 Pop-Location
-if ((Get-Item "$O\neon\result.md").Length -eq 0) { 'Neon review FAILED:'; Get-Content "$O\neon\err.txt" }
+if (-not (Select-String -Quiet -SimpleMatch '"verdict"' -Path "$O\neon\result.md")) { 'Neon review FAILED (no verdict JSON: empty or cut-short reply):'; Get-Content "$O\neon\err.txt" }
 ```
 
 From an agent tool call, set the command's working directory to `<O>/tree`
@@ -140,9 +142,19 @@ If `tools/council/council.py` is unavailable:
    `git -C <repo> diff <remote>/<base>...HEAD` to `change.diff` and
    `git -C <repo> log --oneline <remote>/<base>..HEAD` to `commits.txt` (stop
    if either fails or the diff is empty).
-2. Use a clean checkout of `HEAD` or a detached worktree
+2. Make a detached worktree of `HEAD`
    (`git -C <repo> worktree add --detach <checkout-dir> HEAD`, removed
    afterwards) so uncommitted edits are not read as part of the change.
+   In it, put back the base branch's version of every file an agent CLI
+   loads by itself, as `council.py` does (its `AUTOLOADED` list:
+   `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`,
+   `.github/copilot-instructions.md`, `.claude/settings.json`,
+   `.claude/settings.local.json`, `.mcp.json`, `.vscode/mcp.json`, `.codex/`,
+   `.gemini/`, `.copilot/`):
+   `git -C <checkout-dir> checkout <remote>/<base> -- <path>` where the base
+   has the path, and delete it where it doesn't. Otherwise the change can
+   rewrite its own reviewer's instructions. Never do this in your own
+   working tree.
 3. Write a self-contained read-only prompt naming `change.diff`, `commits.txt`,
    the base/head refs, and the binding rule files.
 4. Run `agy` with `cwd` set to `<checkout-dir>` and `--add-dir` pointing to
