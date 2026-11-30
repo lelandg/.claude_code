@@ -3,6 +3,11 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.18.1] - 2026-11-30
+
+- Neon (Gemini 4 via `agy`) council reviews finish again on agy 1.5.20. Headless `agy` ended the whole run, with an empty or partial reply, when Neon tried a shell command the permission rules didn't mention; the runner now denies shell commands outright, so Neon reads files instead.
+- New `Docs/agy-neon-code-review.md`, and the by-hand Neon recipes in the delegation guide now: check the result with the runner's own `council.judge` (exit status, complete JSON, right commit) instead of a non-empty file; restore the base branch's auto-loaded files in a detached worktree without following symlinks; and require PowerShell 7.3+.
+
 ## [0.18.0] - 2026-11-27
 
 - New `tools/ci-local`: run a repository's GitHub Actions workflows locally with act and Docker before you push. It is matched to a GitHub runner: the committed head merged into base, 2 CPUs and 7 GB, Ubuntu 24.04. A run passes only when every planned job succeeds.
