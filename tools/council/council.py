@@ -160,7 +160,10 @@ def drive_codex(job: Job) -> Invocation:
     return Invocation(argv, stdin=job.prompt, cwd=job.repo, result_file=result)
 
 
-AGY_READ_RULE = '{"permissions":{"allow":["read_file(*)","list_dir(*)"]}}'
+# Reads allowed, shell denied. Headless agy can't prompt, so a tool that matches
+# no rule ends the whole run (partial or empty reply, exit 0); a deny comes back
+# to the model as a refusal and it reads the file instead (agy 1.5.20, 2026-11-30).
+AGY_READ_RULE = '{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
 
 
 def drive_agy(job: Job) -> Invocation:
@@ -171,7 +174,8 @@ def drive_agy(job: Job) -> Invocation:
                            f"argument and the limit is {MAX_ARG_PROMPT:,}. Shorten --purpose or --focus")
     # Plan mode plus the sandbox is agy's read-only mode. In it every shell
     # command is refused, so the diff reaches the model as a file, and file
-    # reads need the session-only allow rule. The prompt must be an argument:
+    # reads need the session-only allow rule (see AGY_READ_RULE for why the
+    # shell is denied explicitly). The prompt must be an argument:
     # agy exits 2 when it arrives on stdin.
     argv = ["agy", "--model", model, "--mode", "plan", "--sandbox", "--settings", AGY_READ_RULE,
             "--add-dir", str(job.repo), "--add-dir", str(job.shared),

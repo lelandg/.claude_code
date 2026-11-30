@@ -290,10 +290,15 @@ below ran end to end from an untrusted directory and returned a review):
 - **File reads need a session-only allow rule.** Headless mode cannot prompt,
   so outside a folder listed in agy's `trustedWorkspaces` (which follows the
   *current directory*, not `--add-dir`) even `read_file` is auto-denied.
-  Always pass `--settings '{"permissions":{"allow":["read_file(*)","list_dir(*)"]}}'`
+  Always pass `--settings '{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'`
   (session only, never saved). Path-scoped rules (`read_file(<repo>/**)`)
   failed in testing, so `*` it is. That matches Codex's `-s read-only`, which
   also reads anything and writes nothing.
+- **Deny the shell explicitly.** Headless mode cannot ask, so a tool that
+  matches no rule ends the whole run: agy 1.5.20 exits 0 with a partial or
+  empty reply as soon as Neon tries `ls` or `git`. A `deny` rule comes back
+  to the model as a refusal, and it reads the file instead. Hence the
+  `"deny":["command(*)"]` beside the allow rule (measured 2026-11-30).
 - **A denied tool exits 0 with an empty `result.md`**, the refusal on stderr.
   Empty output is a failed review, never "no findings": capture stderr and
   check the size.
@@ -311,7 +316,7 @@ branch. Bash / WSL:
 R=/abs/path/to/repo; O=/abs/scratch/neon-run
 python3 /path/to/.claude_code/tools/council/council.py review --repo "$R" --members neon --dry-run --out "$O"
 # stop here unless that exited 0
-S='{"permissions":{"allow":["read_file(*)","list_dir(*)"]}}'
+S='{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
 mkdir -p "$O/neon"
 ( cd "$O/tree" && agy --model gemini-4-neon-high --mode plan --sandbox --settings "$S" --add-dir "$O/tree" --add-dir "$O" -p="$(cat "$O/prompt.md")" > "$O/neon/result.md" 2> "$O/neon/err.txt" )
 test -s "$O/neon/result.md" || { echo "Neon review FAILED:"; cat "$O/neon/err.txt"; }
@@ -323,7 +328,7 @@ PowerShell (Windows):
 $R = 'D:\abs\path\to\repo'; $O = 'C:\abs\scratch\neon-run'
 python C:\path\to\.claude_code\tools\council\council.py review --repo $R --members neon --dry-run --out $O
 # stop here unless $LASTEXITCODE is 0
-$S = '{"permissions":{"allow":["read_file(*)","list_dir(*)"]}}'
+$S = '{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
 New-Item -ItemType Directory -Force "$O\neon" | Out-Null
 Push-Location "$O\tree"
 agy --model gemini-4-neon-high --mode plan --sandbox --settings $S --add-dir "$O\tree" --add-dir $O -p="$(Get-Content -Raw "$O\prompt.md")" > "$O\neon\result.md" 2> "$O\neon\err.txt"

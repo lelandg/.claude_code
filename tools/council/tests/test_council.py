@@ -306,6 +306,11 @@ def test_agy_driver_is_plan_sandbox_with_prompt_as_argument(cfg_file, tmp_path):
     assert a[a.index("--mode") + 1] == "plan" and "--sandbox" in a
     assert a[-1] == "-p=PROMPT TEXT" and inv.stdin is None
     assert a[a.index("--mode"):].count("--add-dir") == 2 and str(tmp_path / "out") in a
+    # Reads are allowed; the shell is denied outright. Headless agy ends the whole
+    # run on a tool that matches no rule (an ask nobody can answer), while a deny
+    # comes back to the model as a refusal it can work around (agy 1.5.20).
+    rules = json.loads(a[a.index("--settings") + 1])["permissions"]
+    assert rules["allow"] == ["read_file(*)", "list_dir(*)"] and rules["deny"] == ["command(*)"]
     with pytest.raises(council.CouncilError, match="command-line"):
         council.drive_agy(job_for(council.load_config(cfg_file), "neon", tmp_path, "x" * 40000))
 
