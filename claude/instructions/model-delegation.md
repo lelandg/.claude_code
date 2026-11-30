@@ -318,11 +318,11 @@ python3 /path/to/.claude_code/tools/council/council.py review --repo "$R" --memb
 # stop here unless that exited 0
 S='{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
 mkdir -p "$O/neon"
-( cd "$O/tree" && agy --model gemini-4-neon-high --mode plan --sandbox --settings "$S" --add-dir "$O/tree" --add-dir "$O" -p="$(cat "$O/prompt.md")" > "$O/neon/result.md" 2> "$O/neon/err.txt" )
+( cd "$O/tree" && agy --model gemini-4-neon-high --mode plan --sandbox --settings "$S" --add-dir "$O/tree" --add-dir "$O" --print-timeout 1800s -p="$(cat "$O/prompt.md")" > "$O/neon/result.md" 2> "$O/neon/err.txt" )
 test -s "$O/neon/result.md" || { echo "Neon review FAILED:"; cat "$O/neon/err.txt"; }
 ```
 
-PowerShell (Windows):
+PowerShell 7 (`pwsh`; Windows PowerShell 5.1 strips the `"` inside `$S`):
 
 ```powershell
 $R = 'D:\abs\path\to\repo'; $O = 'C:\abs\scratch\neon-run'
@@ -331,7 +331,7 @@ python C:\path\to\.claude_code\tools\council\council.py review --repo $R --membe
 $S = '{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
 New-Item -ItemType Directory -Force "$O\neon" | Out-Null
 Push-Location "$O\tree"
-agy --model gemini-4-neon-high --mode plan --sandbox --settings $S --add-dir "$O\tree" --add-dir $O -p="$(Get-Content -Raw "$O\prompt.md")" > "$O\neon\result.md" 2> "$O\neon\err.txt"
+agy --model gemini-4-neon-high --mode plan --sandbox --settings $S --add-dir "$O\tree" --add-dir $O --print-timeout 1800s -p="$(Get-Content -Raw "$O\prompt.md")" > "$O\neon\result.md" 2> "$O\neon\err.txt"
 Pop-Location
 if ((Get-Item "$O\neon\result.md").Length -eq 0) { 'Neon review FAILED:'; Get-Content "$O\neon\err.txt" }
 ```

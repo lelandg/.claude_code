@@ -80,8 +80,8 @@ What `council.py` does:
 | Code | Meaning |
 |---|---|
 | `0` | Every seated member returned a usable answer (or `list` / `--dry-run` succeeded) |
-| `10` | At least one member failed (missing CLI, auth, timeout, empty/off-format output); check `summary.md` |
-| `20` | Run could not start (bad config, empty diff, prompt over limit) |
+| `10` | At least one member failed (missing CLI, auth, timeout, empty/off-format output, or an `agy` prompt over the argument limit); check `summary.md` |
+| `20` | Run could not start (bad config, empty diff) |
 
 ## Direct `agy` invocation (by hand)
 
@@ -109,7 +109,10 @@ mkdir -p "$O/neon"
 test -s "$O/neon/result.md" || { echo "Neon review FAILED:"; cat "$O/neon/err.txt"; }
 ```
 
-### PowerShell (Windows)
+### PowerShell 7 (`pwsh`, Windows)
+
+Windows PowerShell 5.1 strips the embedded `"` from `$S` when it passes
+it to a native command, so `agy` gets broken JSON. Run this in `pwsh`.
 
 ```powershell
 $R = 'C:\abs\path\to\repo'; $O = 'C:\abs\scratch\neon-run'
@@ -154,7 +157,7 @@ If `tools/council/council.py` is unavailable:
 | `--mode plan --sandbox` | Read-only enforcement. Never pass `--dangerously-skip-permissions` or `--mode accept-edits\|auto` on a review. |
 | `--settings` | `'{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'` — session-only rules: the allow rule is required in headless mode outside `trustedWorkspaces` (path-scoped globs failed in testing), and the explicit shell deny keeps a stray `ls`/`git` attempt from ending the run (see troubleshooting). |
 | `--add-dir` | `agy` has no `-C` flag; pass every directory it may read (snapshot/checkout dir and scratch/diff dir) as absolute paths. |
-| `--print-timeout` | `1800s` (or member timeout) — prevents `agy`'s shorter default headless print timeout from cutting off large reviews. |
+| `--print-timeout` | `1800s` (or member timeout) — bounds the run. `agy`'s default is `0s` (wait until the turn completes), so without it a hung review never returns. |
 | `-p="<text>"` | Prompt passed as an argument, not on stdin. |
 
 ## Measured behaviors, limits & troubleshooting
