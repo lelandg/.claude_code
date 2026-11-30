@@ -301,9 +301,9 @@ below ran end to end from an untrusted directory and returned a review):
   `"deny":["command(*)"]` beside the allow rule (measured 2026-11-30).
 - **A denied tool exits 0 with an empty `result.md`**, the refusal on stderr.
   Empty output is a failed review, never "no findings": capture stderr and
-  check that `result.md` holds the verdict JSON (`"verdict"`). A run cut
-  short leaves a partial reply, which is not empty but is still a failed
-  review.
+  check `result.md` with the runner's own `council.judge` (recipe below). A
+  run cut short leaves a partial reply, which is not empty but is still a
+  failed review; so is truncated JSON or an answer about another commit.
 - **The prompt is an argument, not stdin.** `-p` reads the next token as the
   prompt; piping into it exits 2. Use `-p="<text>"`, with the text read from
   a file.
@@ -321,7 +321,10 @@ python3 /path/to/.claude_code/tools/council/council.py review --repo "$R" --memb
 S='{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
 mkdir -p "$O/neon"
 ( cd "$O/tree" && agy --model gemini-4-neon-high --mode plan --sandbox --settings "$S" --add-dir "$O/tree" --add-dir "$O" --print-timeout 1800s -p="$(cat "$O/prompt.md")" > "$O/neon/result.md" 2> "$O/neon/err.txt" )
-grep -q '"verdict"' "$O/neon/result.md" || { echo "Neon review FAILED (no verdict JSON: empty or cut-short reply):"; cat "$O/neon/err.txt"; }
+# the runner's own check: complete JSON, known verdict, about this commit
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(0, open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' \
+  /path/to/.claude_code/tools/council "$O/neon/result.md" "$(git -C "$R" rev-parse HEAD)" \
+  || { echo "Neon review FAILED:"; cat "$O/neon/err.txt"; }
 ```
 
 PowerShell 7.3+ (`pwsh`; Windows PowerShell 5.1 and 7.0-7.2 strip the `"`
@@ -336,7 +339,10 @@ New-Item -ItemType Directory -Force "$O\neon" | Out-Null
 Push-Location "$O\tree"
 agy --model gemini-4-neon-high --mode plan --sandbox --settings $S --add-dir "$O\tree" --add-dir $O --print-timeout 1800s -p="$(Get-Content -Raw "$O\prompt.md")" > "$O\neon\result.md" 2> "$O\neon\err.txt"
 Pop-Location
-if (-not (Select-String -Quiet -SimpleMatch '"verdict"' -Path "$O\neon\result.md")) { 'Neon review FAILED (no verdict JSON: empty or cut-short reply):'; Get-Content "$O\neon\err.txt" }
+# the runner's own check: complete JSON, known verdict, about this commit
+python -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(0, open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' `
+  C:\path\to\.claude_code\tools\council "$O\neon\result.md" (git -C $R rev-parse HEAD)
+if ($LASTEXITCODE -ne 0) { 'Neon review FAILED:'; Get-Content "$O\neon\err.txt" }
 ```
 
 The dry run calls nobody. It writes `change.diff`, `commits.txt`, the filled
@@ -366,8 +372,9 @@ agent CLI loads by itself (the runner's `AUTOLOADED` list:
 `.github/copilot-instructions.md`, `.claude/settings.json`,
 `.claude/settings.local.json`, `.mcp.json`, `.vscode/mcp.json`, `.codex/`,
 `.gemini/`, `.copilot/`):
+remove each path, file or whole folder, then
 `git -C <new folder> checkout <remote>/<base> -- <path>` where the base has
-the path, delete it where it doesn't. Otherwise the change can rewrite its
+it (a checkout alone leaves files the change added inside a folder). Otherwise the change can rewrite its
 own reviewer's instructions. Never do this in your own working tree. `<base>` is the PR's real base branch (`main`,
 `master`, ...), never assumed; stop if the fetch or the diff fails, because
 an empty diff still produces an answer.

@@ -106,7 +106,10 @@ mkdir -p "$O/neon"
   --print-timeout 1800s \
   -p="$(cat "$O/prompt.md")" \
   > "$O/neon/result.md" 2> "$O/neon/err.txt" )
-grep -q '"verdict"' "$O/neon/result.md" || { echo "Neon review FAILED (no verdict JSON: empty or cut-short reply):"; cat "$O/neon/err.txt"; }
+# the runner's own check: complete JSON, known verdict, about this commit
+python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(0, open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' \
+  /path/to/.claude_code/tools/council "$O/neon/result.md" "$(git -C "$R" rev-parse HEAD)" \
+  || { echo "Neon review FAILED:"; cat "$O/neon/err.txt"; }
 ```
 
 ### PowerShell 7.3+ (`pwsh`, Windows)
@@ -128,7 +131,10 @@ agy --model gemini-4-neon-high --mode plan --sandbox --settings $S `
   -p="$(Get-Content -Raw "$O\prompt.md")" `
   > "$O\neon\result.md" 2> "$O\neon\err.txt"
 Pop-Location
-if (-not (Select-String -Quiet -SimpleMatch '"verdict"' -Path "$O\neon\result.md")) { 'Neon review FAILED (no verdict JSON: empty or cut-short reply):'; Get-Content "$O\neon\err.txt" }
+# the runner's own check: complete JSON, known verdict, about this commit
+python -c 'import sys; sys.path.insert(0, sys.argv[1]); import council; s, d, _ = council.judge(0, open(sys.argv[2], encoding="utf-8").read(), "", sys.argv[3]); print(s, d); sys.exit(s != "ok")' `
+  C:\path\to\.claude_code\tools\council "$O\neon\result.md" (git -C $R rev-parse HEAD)
+if ($LASTEXITCODE -ne 0) { 'Neon review FAILED:'; Get-Content "$O\neon\err.txt" }
 ```
 
 From an agent tool call, set the command's working directory to `<O>/tree`
@@ -151,8 +157,10 @@ If `tools/council/council.py` is unavailable:
    `.github/copilot-instructions.md`, `.claude/settings.json`,
    `.claude/settings.local.json`, `.mcp.json`, `.vscode/mcp.json`, `.codex/`,
    `.gemini/`, `.copilot/`):
+   remove each path, file or whole folder, then
    `git -C <checkout-dir> checkout <remote>/<base> -- <path>` where the base
-   has the path, and delete it where it doesn't. Otherwise the change can
+   has it. Removing first matters for folders: a checkout alone leaves files
+   the change added inside `.codex/`, `.gemini/` or `.copilot/`. Otherwise the change can
    rewrite its own reviewer's instructions. Never do this in your own
    working tree.
 3. Write a self-contained read-only prompt naming `change.diff`, `commits.txt`,
