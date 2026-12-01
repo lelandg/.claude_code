@@ -794,7 +794,8 @@ def test_per_run_overrides_reach_the_command_lines(cfg_file, repo, tmp_path, cap
     runner = FakeRunner({"codex": ok, "claude": ok})
     assert run(cfg_file, repo, tmp_path, runner, "--members", "astra@xhigh",
                "--member", "opus=claude:claude-opus-5-5@low") == council.EXIT_OK
-    codex, claude = runner.calls
+    by_cli = {c.argv[0]: c for c in runner.calls}      # members run concurrently; order is not fixed
+    codex, claude = by_cli["codex"], by_cli["claude"]
     assert "model_reasoning_effort=xhigh" in codex.argv
     assert claude.argv[claude.argv.index("--effort") + 1] == "low"
     out = capsys.readouterr().out
