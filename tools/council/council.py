@@ -69,6 +69,7 @@ MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 # no flag lifts this.
 BANNED_MODEL = re.compile(r"(?<![A-Za-z0-9])gpt-5\.6(?![A-Za-z0-9._-])|(?<![A-Za-z0-9])sol(?![A-Za-z0-9])",
                           re.IGNORECASE)
+AGY_EFFORT_SUFFIX = re.compile(r"-(?:" + "|".join(EFFORTS) + r")$", re.IGNORECASE)
 MEMBER_KEYS = {"cli", "model", "effort", "timeout"}
 OVERLAY_KEYS = {"schema_version", "default", "councils", "focus"}
 VERDICTS = ("clean", "findings", "incomplete")
@@ -256,6 +257,11 @@ def _member(name: str, raw, where: str) -> Member:
         raise CouncilError(f"{where}: member {name!r} needs a plain model id")
     if BANNED_MODEL.search(model):
         raise CouncilError(f"{where}: member {name!r} names {model!r}, which no agent may run")
+    # agy carries the effort in the model id (drive_agy appends it). One typed into
+    # the id would run at that effort with effort unset, past the --allow-max check.
+    if cli == "agy" and AGY_EFFORT_SUFFIX.search(model):
+        raise CouncilError(f"{where}: member {name!r} model {model!r} ends in an effort suffix; give the "
+                           "model without it and set the effort (effort = \"...\" or @effort)")
     effort = raw.get("effort")
     if effort is not None and effort not in EFFORTS:
         raise CouncilError(f"{where}: member {name!r} effort {effort!r} is not one of {', '.join(EFFORTS)}")

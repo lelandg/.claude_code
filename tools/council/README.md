@@ -102,7 +102,9 @@ own.
 Any model id with a `sol` segment (`gpt-5.6-sol`, `gpt-6-sol`, ...) and the
 bare `gpt-5.6` alias are refused at load time, whatever the config says.
 Model ids are plain names: letters, digits, `.`, `_` and `-`. Effort
-`max` is refused unless `--allow-max` is passed.
+`max` is refused unless `--allow-max` is passed. An `agy` model id may not end
+in an effort (`gemini-4-neon-max`): agy carries the effort in the id, so one
+typed there would slip past that check. Give the bare id and set the effort.
 
 ## The prompt
 

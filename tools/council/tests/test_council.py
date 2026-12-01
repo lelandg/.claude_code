@@ -338,6 +338,19 @@ def test_bad_member_flags_are_refused(cfg_file, spec, match):
         council.seat(cfg, "astra", None, extra=[spec])
 
 
+def test_agy_effort_must_be_the_effort_field_not_a_model_suffix(cfg_file, tmp_path):
+    # agy appends the effort to the model id, so gemini-4-neon-max would be max
+    # effort with effort unset, past the --allow-max check.
+    cfg = council.load_config(cfg_file)
+    for spec in ("agy:gemini-4-neon-max", "agy:gemini-4-neon-high@low", "agy:Gemini-4-Neon-XHIGH"):
+        with pytest.raises(council.CouncilError, match="effort suffix"):
+            council.seat(cfg, None, None, extra=[spec])
+    p = write_cfg(tmp_path, '[members.n]\ncli = "agy"\nmodel = "gemini-4-neon-max"\n')
+    with pytest.raises(council.CouncilError, match="effort suffix"):
+        council.load_config(p)
+    assert council.seat(cfg, None, None, extra=["codex:gpt-6-astra-high"])[0].model == "gpt-6-astra-high"
+
+
 def test_two_unnamed_members_with_one_name_must_be_told_apart(cfg_file):
     cfg = council.load_config(cfg_file)
     with pytest.raises(council.CouncilError, match="already seated.*name="):
