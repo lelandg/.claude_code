@@ -282,6 +282,70 @@ def test_seating(cfg_file):
             council.seat(cfg, members, named)
 
 
+def efforts(seated):
+    return {m.name: m.effort for m in seated}
+
+
+def test_members_take_a_per_run_effort(cfg_file):
+    cfg = council.load_config(cfg_file)
+    seated = council.seat(cfg, "astra@xhigh, neon", None)
+    assert efforts(seated) == {"astra": "xhigh", "neon": "high"}
+    assert cfg.members["astra"].effort == "high"          # the config itself is not changed
+    assert efforts(council.seat(cfg, "astra@low,astra@low", None)) == {"astra": "low"}
+    for members, match in [("astra@ultra", "not one of"), ("astra@", "not one of"),
+                           ("astra@low,astra@high", "twice with different efforts"),
+                           ("astra,astra@high", "twice with different efforts")]:
+        with pytest.raises(council.CouncilError, match=match):
+            council.seat(cfg, members, None)
+
+
+def test_effort_flag_applies_to_every_seated_member_unless_one_names_its_own(cfg_file):
+    cfg = council.load_config(cfg_file)
+    assert efforts(council.seat(cfg, None, None, effort="low")) == {"astra": "low", "neon": "low"}
+    assert efforts(council.seat(cfg, "astra@xhigh,neon", None, effort="medium")) == {"astra": "xhigh",
+                                                                                     "neon": "medium"}
+    assert efforts(council.seat(cfg, None, "security", effort="low"))["claude"] == "low"
+    with pytest.raises(council.CouncilError, match="not one of"):
+        council.seat(cfg, None, None, effort="none")
+
+
+def test_member_flag_seats_a_model_not_in_the_config(cfg_file):
+    cfg = council.load_config(cfg_file)
+    seated = council.seat(cfg, None, None, extra=["codex:gpt-6-astra@low", "opus=claude:claude-opus-5-5"])
+    assert [(m.name, m.cli, m.model, m.effort) for m in seated] == [
+        ("gpt-6-astra-low", "codex", "gpt-6-astra", "low"),      # the default seating does not sit
+        ("opus", "claude", "claude-opus-5-5", None)]
+    assert "gpt-6-astra-low" not in cfg.members
+    added = council.seat(cfg, None, "security", extra=["copilot:GPT-6.1-Terra"])
+    assert [m.name for m in added] == ["astra", "neon", "claude", "gpt-6-1-terra"]
+    assert council.seat(cfg, None, None, extra=["codex:gpt-6-astra"], effort="low")[0].effort == "low"
+
+
+@pytest.mark.parametrize("spec,match", [
+    ("gpt-6-astra", "cli:model"),
+    ("codex:", "plain model id"),
+    ("emacs:gpt-6-astra", "known CLIs"),
+    ("codex:gpt-5.6", "no agent may run"),
+    ("codex:gpt-5.6-sol@low", "no agent may run"),
+    ("codex:gpt-6-astra@ultra", "not one of"),
+    ("Bad Name=codex:gpt-6-astra", "member name"),
+    ("tree=codex:gpt-6-astra", "member name"),
+    ("astra=codex:gpt-6-astra", "already seated"),
+])
+def test_bad_member_flags_are_refused(cfg_file, spec, match):
+    cfg = council.load_config(cfg_file)
+    with pytest.raises(council.CouncilError, match=match):
+        council.seat(cfg, "astra", None, extra=[spec])
+
+
+def test_two_unnamed_members_with_one_name_must_be_told_apart(cfg_file):
+    cfg = council.load_config(cfg_file)
+    with pytest.raises(council.CouncilError, match="already seated.*name="):
+        council.seat(cfg, None, None, extra=["codex:gpt-6-astra", "copilot:gpt-6-astra"])
+    seated = council.seat(cfg, None, None, extra=["codex:gpt-6-astra", "cop=copilot:gpt-6-astra"])
+    assert [m.name for m in seated] == ["gpt-6-astra", "cop"]
+
+
 # ---------------------------------------------------------------- drivers
 
 def job_for(cfg, name, tmp_path, prompt="PROMPT TEXT"):
@@ -723,6 +787,24 @@ def test_review_all_members_clean_exits_0(cfg_file, repo, tmp_path, capsys):
     # every member got the same prompt
     sent = [c.stdin or c.argv[-1][3:] for c in runner.calls]
     assert sent[0] == sent[1] == (out / "prompt.md").read_text(encoding="utf-8")
+
+
+def test_per_run_overrides_reach_the_command_lines(cfg_file, repo, tmp_path, capsys):
+    ok = (0, answer(head_of(repo)), "")
+    runner = FakeRunner({"codex": ok, "claude": ok})
+    assert run(cfg_file, repo, tmp_path, runner, "--members", "astra@xhigh",
+               "--member", "opus=claude:claude-opus-5-5@low") == council.EXIT_OK
+    codex, claude = runner.calls
+    assert "model_reasoning_effort=xhigh" in codex.argv
+    assert claude.argv[claude.argv.index("--effort") + 1] == "low"
+    out = capsys.readouterr().out
+    assert "| astra | gpt-6-astra (xhigh) | ok |" in out and "| opus | claude-opus-5-5 (low) | ok |" in out
+
+
+def test_a_per_run_max_still_needs_allow_max(cfg_file, repo, tmp_path, capsys):
+    for extra in (["--members", "astra@max"], ["--effort", "max"], ["--member", "codex:gpt-6-astra@max"]):
+        assert run(cfg_file, repo, tmp_path, FakeRunner({}), *extra) == council.EXIT_ERROR
+        assert "--allow-max" in capsys.readouterr().err
 
 
 def test_one_failed_member_exits_10_and_is_named(cfg_file, repo, tmp_path, capsys):
