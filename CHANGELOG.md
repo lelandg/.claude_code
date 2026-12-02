@@ -3,6 +3,12 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.19.0] - 2026-12-02
+
+- `council review` takes `--members name@effort`, `--effort`, and `--member [name=]cli:model[@effort]` to choose models and efforts per run without editing `council.toml`.
+
+AI-Model: claude-opus-5-5
+
 ## [0.18.1] - 2026-11-30
 
 - Neon (Gemini 4 via `agy`) council reviews finish again on agy 1.5.20. Headless `agy` ended the whole run, with an empty or partial reply, when Neon tried a shell command the permission rules didn't mention; the runner now denies shell commands outright, so Neon reads files instead.
