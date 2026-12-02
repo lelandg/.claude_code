@@ -46,7 +46,7 @@ import sys
 import tempfile
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -69,6 +69,7 @@ MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 # no flag lifts this.
 BANNED_MODEL = re.compile(r"(?<![A-Za-z0-9])gpt-5\.6(?![A-Za-z0-9._-])|(?<![A-Za-z0-9])sol(?![A-Za-z0-9])",
                           re.IGNORECASE)
+AGY_EFFORT_SUFFIX = re.compile(r"-(?:" + "|".join(EFFORTS) + r")$", re.IGNORECASE)
 MEMBER_KEYS = {"cli", "model", "effort", "timeout"}
 OVERLAY_KEYS = {"schema_version", "default", "councils", "focus"}
 VERDICTS = ("clean", "findings", "incomplete")
@@ -256,6 +257,11 @@ def _member(name: str, raw, where: str) -> Member:
         raise CouncilError(f"{where}: member {name!r} needs a plain model id")
     if BANNED_MODEL.search(model):
         raise CouncilError(f"{where}: member {name!r} names {model!r}, which no agent may run")
+    # agy carries the effort in the model id (drive_agy appends it). One typed into
+    # the id would run at that effort with effort unset, past the --allow-max check.
+    if cli == "agy" and AGY_EFFORT_SUFFIX.search(model):
+        raise CouncilError(f"{where}: member {name!r} model {model!r} ends in an effort suffix; give the "
+                           "model without it and set the effort (effort = \"...\" or @effort)")
     effort = raw.get("effort")
     if effort is not None and effort not in EFFORTS:
         raise CouncilError(f"{where}: member {name!r} effort {effort!r} is not one of {', '.join(EFFORTS)}")
@@ -336,26 +342,92 @@ def apply_overlay(cfg: Config, raw: dict, where: str) -> None:
     cfg.sources.append(where)
 
 
-def seat(cfg: Config, members: str | None, council: str | None) -> list[Member]:
+def _check_effort(effort: str, where: str) -> str:
+    if effort not in EFFORTS:
+        raise CouncilError(f"{where}: effort {effort!r} is not one of {', '.join(EFFORTS)}")
+    return effort
+
+
+def _split_effort(spec: str) -> tuple[str, str | None]:
+    """'x@high' -> ('x', 'high'); 'x' -> ('x', None). Names and model ids never hold '@'."""
+    head, at, effort = spec.rpartition("@")
+    return (head, effort) if at else (spec, None)
+
+
+def adhoc_member(spec: str) -> Member:
+    """A member defined on the command line: [name=]cli:model[@effort].
+
+    It goes through the same checks as a config member (known CLI, plain model
+    id, the Sol ban, effort, name), so a flag can seat nothing a config could not.
+    """
+    where = f"--member {spec!r}"
+    name, eq, rest = spec.partition("=")
+    if not eq:
+        name, rest = "", spec
+    cli, colon, model = rest.partition(":")
+    if not colon:
+        raise CouncilError(f"{where}: expected [name=]cli:model[@effort], e.g. codex:gpt-6-astra@xhigh")
+    model, effort = _split_effort(model)
+    if effort is not None:
+        _check_effort(effort, where)
+    if not name:
+        # Derived from the model (and effort, so one model can sit twice at two efforts).
+        name = re.sub(r"[^a-z0-9_-]+", "-", (f"{model}-{effort}" if effort else model).lower()).strip("-")
+        name = name if name[:1].isalpha() else f"{cli}-{name}"
+        name = name[:32].rstrip("-")
+    raw = {"cli": cli, "model": model, **({"effort": effort} if effort else {})}
+    return _member(name.strip(), raw, where)
+
+
+def seat(cfg: Config, members: str | None, council: str | None,
+         extra: list[str] | tuple[str, ...] = (), effort: str | None = None) -> list[Member]:
+    """Who sits for this run.
+
+    members  comma-separated config names, each optionally name@effort
+    council  a named council from the config
+    extra    --member specs, seated after the above; given alone, the default does not sit
+    effort   --effort: every seated member's effort, unless it named its own with @
+    Overrides apply to copies; the config's members are never changed.
+    """
     if members and council:
         raise CouncilError("pass --members or --council, not both")
+    if effort is not None:
+        _check_effort(effort, "--effort")
     if members:
-        names = [n.strip() for n in members.split(",") if n.strip()]
+        specs = [_split_effort(n.strip()) for n in members.split(",") if n.strip()]
     elif council:
         if council not in cfg.councils:
             raise CouncilError(f"no council named {council!r} (defined: {', '.join(sorted(cfg.councils)) or 'none'})")
-        names = cfg.councils[council]
+        specs = [(n, None) for n in cfg.councils[council]]
+    elif extra:
+        specs = []
     else:
-        names = cfg.default
-    if not names:
+        specs = [(n, None) for n in cfg.default]
+    if not specs and not extra:
         raise CouncilError("no members selected: set default = [...] in the config or pass --members")
-    seated, seen = [], set()
-    for n in names:
+    seated: list[Member] = []
+    asked: dict[str, str | None] = {}
+    for n, own in specs:
         if n not in cfg.members:
             raise CouncilError(f"unknown member {n!r} (defined: {', '.join(sorted(cfg.members))})")
-        if n not in seen:
-            seen.add(n)
-            seated.append(cfg.members[n])
+        if own is not None:
+            _check_effort(own, f"--members {n}@{own}")
+        if n in asked:
+            if asked[n] != own:
+                raise CouncilError(f"--members names {n!r} twice with different efforts")
+            continue
+        asked[n] = own
+        chosen = own or effort
+        seated.append(replace(cfg.members[n], effort=chosen) if chosen else cfg.members[n])
+    for spec in extra:
+        m = adhoc_member(spec)
+        if m.name in asked:
+            raise CouncilError(f"--member {spec!r}: {m.name!r} is already seated; "
+                               "give it another name with name=cli:model")
+        asked[m.name] = m.effort
+        if m.effort is None and effort:
+            m = replace(m, effort=effort)
+        seated.append(m)
     return seated
 
 
@@ -980,8 +1052,14 @@ def main(argv: list[str] | None = None, runner=execute) -> int:
     rv.add_argument("--repo", default=".", help="repository to review (default: current directory)")
     rv.add_argument("--base", help="base ref (default: the remote's default branch)")
     rv.add_argument("--head", default="HEAD", help="head ref (default: HEAD)")
-    rv.add_argument("--members", help="comma-separated member names, instead of the default seating")
+    rv.add_argument("--members", help="comma-separated member names, instead of the default seating; "
+                                      "name@effort sets that member's effort for this run")
     rv.add_argument("--council", help="a named council from the config")
+    rv.add_argument("--member", action="append", default=[], metavar="[NAME=]CLI:MODEL[@EFFORT]",
+                    help="seat a model the config does not define (repeatable); added to --members or "
+                         "--council, or seated alone when neither is given")
+    rv.add_argument("--effort", help="effort for every seated member that does not name its own with @ "
+                                     f"({', '.join(EFFORTS)})")
     rv.add_argument("--purpose", help="what the change is for (PR title and first paragraph); @path reads a file")
     rv.add_argument("--focus", help="narrower focus for the reviewers; @path reads a file")
     rv.add_argument("--adversarial", action="store_true",
@@ -1004,7 +1082,7 @@ def main(argv: list[str] | None = None, runner=execute) -> int:
         cfg = load_config(find_config(args.config), overlay)
         if args.cmd == "list":
             return cmd_list(cfg)
-        seated = seat(cfg, args.members, args.council)
+        seated = seat(cfg, args.members, args.council, args.member, args.effort)
         if not args.allow_max and any(m.effort == "max" for m in seated):
             raise CouncilError("a seated member uses effort \"max\"; pass --allow-max once the owner has approved it")
         focus = compose_focus(cfg, _text_arg(args.focus), args.adversarial)

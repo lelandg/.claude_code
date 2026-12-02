@@ -41,6 +41,11 @@ rule file names the line-up:
   the commands without calling anyone; `--members a,b` or `--council <name>`
   picks a line-up; `--adversarial` is the pass for auth, billing and
   data-migration PRs (use it with `--council security`).
+- Per-run models and efforts, no config edit: `--members astra@xhigh,neon`
+  sets one member's effort; `--effort <e>` sets every seated member's (an
+  `@` wins); `--member [name=]cli:model[@effort]` (repeatable) seats a model
+  the config does not define, alone or added to `--members`/`--council`. The
+  Sol ban and the `--allow-max` gate apply to these too.
 - Commit first. The runner diffs `HEAD` against the remote's default branch
   (`--base <remote>/<branch>` for anything else), writes the diff, one shared
   prompt and a snapshot of the head commit to a results folder, and runs the

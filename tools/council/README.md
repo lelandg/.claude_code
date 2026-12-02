@@ -9,6 +9,9 @@ python tools/council/council.py list
 python tools/council/council.py review --repo /path/to/repo
 python tools/council/council.py review --repo /path/to/repo --council security --adversarial
 python tools/council/council.py review --repo /path/to/repo --members astra,claude --purpose "Fix the retry loop"
+python tools/council/council.py review --repo /path/to/repo --members astra@xhigh,neon@medium
+python tools/council/council.py review --repo /path/to/repo --effort low
+python tools/council/council.py review --repo /path/to/repo --member codex:gpt-6-astra@low --member opus=claude:claude-opus-5-5
 python tools/council/council.py review --repo /path/to/repo --dry-run
 ```
 
@@ -67,6 +70,22 @@ and `claude` (Claude Code). The command line for each lives in `council.py`,
 not in config: a config value can choose a model and an effort, never a
 command.
 
+### Choosing models and efforts per run
+
+The config sets the usual line-up; three flags change it for one run without
+touching the file:
+
+| Flag | Effect |
+|---|---|
+| `--members astra@xhigh,neon` | `name@effort` sets that member's effort for this run. A name without `@` keeps its configured effort. |
+| `--effort low` | Every seated member runs at this effort, except one that names its own with `@`. Works with the default seating, `--members` and `--council`. |
+| `--member [name=]cli:model[@effort]` | Seats a model the config does not define. Repeatable. Added after `--members` or `--council`; given alone, the default seating does not sit. Without `name=`, the name comes from the model (and effort): `codex:gpt-6-astra@low` sits as `gpt-6-astra-low`. |
+
+A `--member` goes through the same checks as a config member: known CLI, plain
+model id, the Sol ban, a valid effort and name. `max`, however it is asked
+for, still needs `--allow-max`. The overrides apply to that run only, and
+`summary.md` shows the model and effort each member actually ran with.
+
 ### Per-repository seating
 
 A repository may commit `.agents/council.toml` with `default`, `[councils.*]`
@@ -83,7 +102,9 @@ own.
 Any model id with a `sol` segment (`gpt-5.6-sol`, `gpt-6-sol`, ...) and the
 bare `gpt-5.6` alias are refused at load time, whatever the config says.
 Model ids are plain names: letters, digits, `.`, `_` and `-`. Effort
-`max` is refused unless `--allow-max` is passed.
+`max` is refused unless `--allow-max` is passed. An `agy` model id may not end
+in an effort (`gemini-4-neon-max`): agy carries the effort in the id, so one
+typed there would slip past that check. Give the bare id and set the effort.
 
 ## The prompt
 
