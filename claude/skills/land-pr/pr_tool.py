@@ -188,9 +188,12 @@ def _lf(body: str) -> str:
 
 
 def _result(raw: str) -> str:
-    """A record's result, or '' when it is empty or a negative."""
+    """A record's result, or '' when it is empty or a negative. The commits
+    it names are not a result: `(ccccccc)` alone records no review, and
+    `(ccccccc) not run` is as negative as `not run`."""
     text = raw.strip(" \t*`_-")
-    return "" if not text or EVIDENCE_NEGATION.match(text) else text
+    words = SHA_TOKEN.sub(" ", text).strip(" \t*`_-()[]{},.:;")
+    return "" if not words or EVIDENCE_NEGATION.match(words) else text
 
 
 def adversarial_review(body: str, heads: list[str]) -> tuple[str, list[str]]:
@@ -226,7 +229,12 @@ class CouncilRecord:
 def council_records(body: str) -> list[CouncilRecord]:
     out = []
     for m in COUNCIL_LINE.finditer(_lf(body)):
-        member, *rest = m.group(1).strip(" \t*`_-").split(None, 1)
+        # A record still being written (`Council review: **`) is not one:
+        # skip it rather than fail the whole survey on it.
+        tokens = m.group(1).strip(" \t*`_-").split(None, 1)
+        if not tokens:
+            continue
+        member, *rest = tokens
         member = member.strip(" *`_:,")
         text = rest[0].strip() if rest else ""
         if not member:
@@ -710,6 +718,9 @@ def head_facts(n: dict, commits: list[dict],
     set given nothing is treated as mechanical.
     """
     mechanical = mechanical or set()
+    # Read all four reviewer lists now, so a malformed one is an error on
+    # every PR, not only on one whose data happens to reach it.
+    reviewer_bots(), advisory_bots(), reviewer_checks(), advisory_checks()
     tail = [c["commit"] for c in (n.get("tail") or {}).get("nodes", [])]
 
     def buckets(commit: dict) -> list[tuple[str, str]]:

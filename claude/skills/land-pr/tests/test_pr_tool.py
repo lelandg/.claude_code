@@ -854,6 +854,17 @@ def test_reviewer_lists_come_from_the_config_file(monkeypatch, tmp_path):
     use({"reviewer_bots": "coderabbitai"}, "broken")
     with pytest.raises(pt.ToolError):
         _pr(copilot_on_head)
+    # CodeRabbit on #34: whatever the PR's data, every list is checked. A PR
+    # with no reviews and no reviewer checks never reaches any of the four.
+    bare = _node(commits, rollup=["ci"], tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci"])])
+    for key in ("reviewer_bots", "advisory_bots", "reviewer_checks", "advisory_checks"):
+        use({key: [1, 2]}, f"broken-{key}")
+        with pytest.raises(pt.ToolError):
+            _pr(bare)
+    # Valid empty lists are not the defaults: nothing at all is a reviewer.
+    use({"reviewer_bots": [], "reviewer_checks": []}, "empty")
+    assert _pr(copilot_on_head).reviewed_head is False
+    assert _pr(rabbit_missing).expected_checks == []
 
 
 def test_retrigger_hint_names_the_coderabbit_command():
@@ -911,6 +922,18 @@ def test_review_records_findings_of_the_council_review_round():
                                  "Council review: neon\tclean (aaaaaaa)\r\n"),
                        NOW, ME)
     assert crlf.notes == ["council: neon reviewed this head; astra did not review"]
+    # CodeRabbit on #34: the commit a line names is not its result.
+    for body in ("Adversarial review: (aaaaaaa)", "Adversarial review: aaaaaaa",
+                 "Adversarial review: `aaaaaaa`.",
+                 "Adversarial review: (aaaaaaa) not run",
+                 "Adversarial review: [aaaaaaa]: pending"):
+        assert state(files=files, body=body) == "REVIEW", body
+    assert state(files=files, body="Adversarial review: (aaaaaaa) clean") == "READY"
+    assert pt.classify(make(body="Council review: astra (aaaaaaa)"), NOW,
+                       ME).notes == ["council: astra (aaaaaaa)"]
+    # GrepTile on #34: a record still being written is skipped, never a crash.
+    for body in ("Council review: **", "Council review: `-`", "Council review: * _"):
+        assert pt.classify(make(body=body), NOW, ME).notes == [], body
     # F3 and F5: one entry per member, case aside; the commit shown is the one
     # measured, not the last hex-looking word on the line.
     oids = [OLD, "1" * 40, CODE]
