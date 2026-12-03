@@ -160,8 +160,10 @@ file that exists but cannot be parsed is an error, not a silent default.
 ## Policy lives at the top of the tool
 
 `STALE_DAYS`, `REVIEW_GRACE_MIN`, `SETTLE_MIN`, `MISSING_CHECK_MIN`,
-`REVIEWER_BOTS`, `REVIEWER_CHECKS`, `SHIPS_NOTHING` (paths that need no
-version bump) and `SENSITIVE` (paths that need the adversarial review) are
+`REVIEWER_BOTS`, `REVIEWER_CHECKS`, `ADVISORY_BOTS`, `ADVISORY_CHECKS`
+(reviewers never owed a review of a new head), `SHIPS_NOTHING` (paths that need no
+version bump), `SENSITIVE` (paths that need the adversarial review) and
+`PROSE` (markdown, never sensitive whatever its name says) are
 constants at the top of `pr_tool.py`. Change behavior there, not in the logic
 below.
 
@@ -174,6 +176,13 @@ committed branch before the PR opens, and its record is one
 does not read those lines; of the pre-PR reviews it checks only the
 `Adversarial review:` line on a sensitive PR. A council member that could
 not run is recorded as `owed: <reason>` and never holds a PR back.
+
+`ADVISORY_BOTS` and `ADVISORY_CHECKS` (GrepTile) name the reviewers that are
+**advisory**: a review of the head by one still counts, and its findings are
+threads that block like any other, but it is never owed a review of a new
+head. GrepTile's free plan reviews a PR once when it opens, never re-reviews
+a push, and has no credits until the 1st of the month (Leland, 2026-12-02),
+so waiting for it never ends.
 
 ## Gotchas
 
@@ -199,8 +208,10 @@ not run is recorded as `owed: <reason>` and never holds a PR back.
   once a reviewer has really reviewed something on the PR.
 - **Once a reviewer has reviewed a PR, the head needs its review.** Its
   silence on a new head is WAITING for 30 minutes, then `FAILING`, never
-  READY: re-trigger it (GrepTile does not re-review a push). The 15-minute
-  grace applies only where no reviewer has ever acted. This holds for bot
+  READY: re-trigger it. Advisory reviewers (GrepTile) are exempt: their
+  review of an earlier commit owes nothing on the head, and a PR only they
+  reviewed lands on the 15-minute grace. The 15-minute grace applies only
+  where no non-advisory reviewer has ever acted. This holds for bot
   authors too: a Dependabot PR skips only the wait for a reviewer that has
   never shown up. If the reviewer is gone for good,
   `land <ref> --apply --accept-missing-review` says so for that one PR;
@@ -246,7 +257,8 @@ not run is recorded as `owed: <reason>` and never holds a PR back.
   the thread, then `threads --resolve`. Never resolve without a fix or reply.
 - **Reviewer checks are checks.** CodeRabbit's status goes pending on every
   push, so `WAITING` already covers "re-review in progress". GrepTile does not
-  re-review a push; its findings are threads, and those block.
+  re-review a push, so it is advisory (never owed on a new head); its
+  findings are threads, and those still block.
 - **No version location** (repo never ran `version_tool.py backfill`): the PR
   lands without a bump and the tool says so. Run backfill there afterwards.
 - **A bump commit already on the branch** is kept if it is still the next

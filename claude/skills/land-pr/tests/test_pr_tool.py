@@ -346,20 +346,52 @@ def test_review_evidence_must_name_the_head_commit():
     t0, t1 = NOW - timedelta(minutes=40), NOW - timedelta(minutes=20)
     commits = [("a1", "fix: thing", t0), ("b2", "fix: more", t1)]
     tail = [("a1", t0, ["ci"]), ("b2", t1, ["ci"])]
-    by_review = _pr(_node(commits, reviews=[("greptile-apps", "b2")],
+    by_review = _pr(_node(commits, reviews=[("coderabbitai", "b2")],
                           rollup=["ci"], tail=tail))
     by_check = _pr(_node(commits, rollup=["ci", "CodeRabbit"], tail=tail))
     # A bot comment has no commit. One posted after the push may be the bot
     # finishing its review of the commit BEFORE: it is not evidence.
     by_comment = _pr(_node(commits, comments=[("claude", t1 + timedelta(minutes=4))],
                            rollup=["ci"], tail=tail))
-    earlier = _pr(_node(commits, reviews=[("greptile-apps", "a1")],
+    earlier = _pr(_node(commits, reviews=[("coderabbitai", "a1")],
                         rollup=["ci"], tail=tail))
     assert [p.reviewed_head for p in (by_review, by_check, by_comment, earlier)] \
         == [True, True, False, False]
     assert [p.reviewer_active for p in (by_review, by_check, by_comment, earlier)] \
         == [True, True, False, True]
 
+
+
+def test_greptile_is_advisory_never_owed_a_review_of_a_new_head():
+    # 2026-12-02: GrepTile (free plan) reviews a PR once when it opens and
+    # never re-reviews a push, so kb#7, .claude_code#33 and LGP#30 sat
+    # WAITING / FAILING with every other gate green.
+    t0, t1 = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    commits = [("a1", "fix: thing", t0), ("b2", "fix: address review", t1)]
+    only_greptile = _pr(_node(commits, reviews=[("greptile-apps", "a1")],
+                              rollup=["ci"],
+                              tail=[("a1", t0, ["ci", "Greptile Review"]),
+                                    ("b2", t1, ["ci"])]))
+    assert only_greptile.expected_checks == []
+    assert only_greptile.reviewer_active is False
+    assert pt.classify(only_greptile, NOW, ME).state == "READY"
+    # CodeRabbit on the head, GrepTile only on the first commit: READY.
+    with_rabbit = _pr(_node(commits, reviews=[("greptile-apps", "a1")],
+                            rollup=["ci", "CodeRabbit"],
+                            tail=[("a1", t0, ["ci", "Greptile Review", "CodeRabbit"]),
+                                  ("b2", t1, ["ci", "CodeRabbit"])]))
+    assert with_rabbit.expected_checks == ["CodeRabbit"]   # and it is there
+    assert pt.classify(with_rabbit, NOW, ME).state == "READY"
+    # CodeRabbit stays owed: it reviewed a1 and is missing on b2.
+    rabbit_missing = _pr(_node(commits, rollup=["ci"],
+                               tail=[("a1", t0, ["ci", "Greptile Review", "CodeRabbit"]),
+                                     ("b2", t1, ["ci"])]))
+    assert rabbit_missing.expected_checks == ["CodeRabbit"]
+    assert pt.classify(rabbit_missing, NOW, ME).state != "READY"
+    # A GrepTile review OF the head is still evidence that it was reviewed.
+    on_head = _pr(_node(commits, reviews=[("greptile-apps", "b2")],
+                        rollup=["ci"], tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci"])]))
+    assert on_head.reviewed_head is True
 
 def test_a_paused_reviewer_has_not_reviewed_the_head():
     # .claude_code#13, 2026-11-11: CodeRabbit auto-paused ("Latest commit, not
@@ -453,13 +485,13 @@ LANDER = [("m2", "Merge remote-tracking branch 'origin/main' into HEAD"),
 def test_landers_own_commits_keep_the_review_only_when_proven():
     t0, t1, t2 = (NOW - timedelta(minutes=m) for m in (60, 10, 9))
     commits = [("a1", "fix: thing", t0), (*LANDER[0], t1), (*LANDER[1], t2)]
-    node = _node(commits, reviews=[("greptile-apps", "a1")], rollup=["ci"],
-                 tail=[("a1", t0, ["ci", "Greptile Review"]),
+    node = _node(commits, reviews=[("coderabbitai", "a1")], rollup=["ci"],
+                 tail=[("a1", t0, ["ci", "CodeRabbit"]),
                        ("m2", t1, []), ("r3", t2, ["ci"])])
     proven = _pr(node, mechanical={"m2", "r3"})
     assert proven.reviewed_head is True
-    # The code was reviewed and the bump adds none: GrepTile, which never
-    # re-reviews a push, is not expected again on it.
+    # The code was reviewed and the bump adds none: the reviewer is not
+    # expected again on it.
     assert proven.expected_checks == []
     assert pt.classify(proven, NOW, ME).state == "READY"
     # An owner's approval of a1 still covers the PR after the lander's bump.
@@ -468,7 +500,7 @@ def test_landers_own_commits_keep_the_review_only_when_proven():
     # only a claim, so the head counts as unreviewed code.
     claimed = _pr(node)
     assert claimed.reviewed_head is False
-    assert claimed.expected_checks == ["Greptile Review"]
+    assert claimed.expected_checks == ["CodeRabbit"]
     assert claimed.code_oid == "r3"
     assert pt.classify(claimed, NOW, ME).state == "WAITING"
     # Proof stops at the first commit that fails it: r3 alone is not enough
@@ -688,6 +720,12 @@ def test_sensitive_paths_need_recorded_adversarial_review():
     assert "Adversarial review: <result" in v.reasons[0]
     # a test file with 'auth' in its name ships nothing and is not sensitive
     assert state(files=["tests/test_auth.py"]) == "READY"
+    # Prose about auth is not auth code (chameleonlabs-kb#7, 2026-12-02)...
+    assert state(files=["30-product-specs/app/auth-and-sessions.md",
+                        "10-runbooks/license-issuance.MD"]) == "READY"
+    # ...but it does not excuse real code beside it, nor a dependency list.
+    assert state(files=["specs/auth.md", "lib/auth/session.ts"]) == "REVIEW"
+    assert state(files=["requirements-auth.txt"]) == "REVIEW"
 
 
 # ---- findings from the Codex review, 2026-11-11 ---------------------------

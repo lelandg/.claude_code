@@ -91,6 +91,13 @@ REVIEWER_BOTS = {"coderabbitai", "greptile-apps",
                  "copilot-pull-request-reviewer", "claude"}
 # Check names that ARE an automated review (matched case-insensitively).
 REVIEWER_CHECKS = ["coderabbit*", "greptile*"]
+# Advisory reviewers: their review of the head still counts as evidence, and
+# their findings are threads that block like any other, but they are never
+# OWED a review. GrepTile on the free plan reviews a PR once when it opens,
+# does not re-review a push, and runs out of credits until the 1st of the
+# month (Leland, 2026-12-02), so waiting for it on a new head never ends.
+ADVISORY_BOTS = {"greptile-apps"}
+ADVISORY_CHECKS = ["greptile*"]
 
 # Commits the lander itself adds. They carry no new code to review, so review
 # evidence on the last commit before them still counts for the head.
@@ -117,6 +124,10 @@ SENSITIVE = [
     "*auth*", "*billing*", "*stripe*", "*payment*", "*license*", "*licens*",
     "*/migrations/*", "migrations/*", "*.sql", "*schema.prisma",
 ]
+# Prose is never auth / billing / migration code, whatever its name says: a
+# docs vault's `auth-and-sessions.md` was once treated as auth code (2026-12-02).
+# Not `*.txt`: `requirements*.txt` and friends are dependency manifests.
+PROSE = ["*.md", "*.mdx", "*.markdown", "*.rst"]
 # The record is a line of its own with a result after the colon:
 #     Adversarial review: clean (codex, gpt-6-astra high, 2026-11-11)
 # The word alone proves nothing ("no adversarial review was run" has it too),
@@ -372,6 +383,12 @@ def is_reviewer_check(name: str) -> bool:
     return any(fnmatchcase(name.lower(), p) for p in REVIEWER_CHECKS)
 
 
+def is_owed_check(name: str) -> bool:
+    """A reviewer check that, once it has run on a PR, the head must have."""
+    return is_reviewer_check(name) and not any(
+        fnmatchcase(name.lower(), p) for p in ADVISORY_CHECKS)
+
+
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:\.\d+)?")
 
 # The project's OWN version declaration, as a whole line, per file. These
@@ -552,8 +569,9 @@ def head_facts(n: dict, commits: list[dict],
                   have not finished. The run exists (queued) before any of
                   its jobs do, so this catches the gap right after a push
                   when the check list is still empty.
-    expected      reviewer checks (REVIEWER_CHECKS) that ran on an earlier
-                  commit of this PR and so must report on the head too. Only
+    expected      reviewer checks (REVIEWER_CHECKS, less ADVISORY_CHECKS) that
+                  ran on an earlier commit of this PR and so must report on
+                  the head too. Only
                   reviewer checks: other apps' checks can be conditional on
                   the paths a commit touches (Dependabot's config check).
     reviewed      an automated review covers the head: a reviewer bot's
@@ -665,10 +683,16 @@ def head_facts(n: dict, commits: list[dict],
     # declining the whole PR (CodeRabbit on a bot's PR reports "Review
     # skipped: author ignored by configuration"), which is "no reviewer
     # here", not "the reviewer owes a review".
-    passed = any(is_reviewer_check(name) and b == "pass"
+    # Advisory reviewers (ADVISORY_BOTS / ADVISORY_CHECKS) never make a PR
+    # "active": their silence on a new head is not a review owed.
+    def owed_bot(x: dict) -> bool:
+        return ((x.get("author") or {}).get("login") or "").lower() \
+            not in ADVISORY_BOTS
+    owed_written = [r for r in written if owed_bot(r)]
+    passed = any(is_owed_check(name) and b == "pass"
                  for c in tail for name, b in buckets(c)) or any(
-        is_reviewer_check(name) and b == "pass" for name, b in head_checks)
-    active = bool(written or passed
+        is_owed_check(name) and b == "pass" for name, b in head_checks)
+    active = bool(owed_written or passed
                   # More reviews than were read: assume one was a reviewer's.
                   or reviews.get("totalCount", 0) > len(reviews.get("nodes", [])))
 
@@ -676,7 +700,7 @@ def head_facts(n: dict, commits: list[dict],
     if not (mechanical_head and reviewed):
         for c in tail[:-1]:
             for name, _ in buckets(c):
-                if is_reviewer_check(name) and name not in expected:
+                if is_owed_check(name) and name not in expected:
                     expected.append(name)
 
     return {"pushed": pushed, "expected": expected, "reviewed": reviewed,
@@ -846,7 +870,8 @@ def is_sensitive(pr: PR) -> bool:
     if pr.files_total > len(pr.files):
         return True     # some paths were never seen: assume the worst
     return any(_matches(p.lower(), SENSITIVE) for p in pr.files
-               if not _matches(p, SHIPS_NOTHING))
+               if not _matches(p, SHIPS_NOTHING)
+               and not _matches(p.lower(), PROSE))
 
 
 @dataclass
