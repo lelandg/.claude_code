@@ -931,6 +931,26 @@ def test_review_records_findings_of_the_council_review_round():
     assert state(files=files, body="Adversarial review: (aaaaaaa) clean") == "READY"
     assert pt.classify(make(body="Council review: astra (aaaaaaa)"), NOW,
                        ME).notes == ["council: astra (aaaaaaa)"]
+    # CodeRabbit on #34, second round: a status after a label or a name is
+    # still the status; a negative word inside a result's detail is not.
+    for body in ("Adversarial review: Neon: failed (aaaaaaa)",
+                 "Adversarial review: neon-x (xhigh): owed: auth (aaaaaaa)",
+                 "Adversarial review: astra not run (aaaaaaa)",
+                 "Adversarial review: Codex: timed out aaaaaaa"):
+        assert state(files=files, body=body) == "REVIEW", body
+    for body in ("Adversarial review: findings reconciled (neon-x ran; astra-x "
+                 "failed on Windows file access) (aaaaaaa)",
+                 "Adversarial review: Neon: no findings (aaaaaaa)",
+                 "Adversarial review: 2 findings, both fixed in aaaaaaa"):
+        assert state(files=files, body=body) == "READY", body
+    # Body text in a note is printable, one line, short; and an outsider's
+    # PR (anyone can edit its body) gets no note at all.
+    v = pt.classify(make(body="Council review: astra\x1b[2J owed: " + "x" * 300),
+                    NOW, ME)
+    assert "\x1b" not in v.notes[0] and len(v.notes[0]) < 200
+    outsider = pt.classify(make(author="someone-else",
+                                body="Council review: astra clean (aaaaaaa)"), NOW, ME)
+    assert outsider.state == "EXTERNAL" and outsider.notes == []
     # GrepTile on #34: a record still being written is skipped, never a crash.
     for body in ("Council review: **", "Council review: `-`", "Council review: * _"):
         assert pt.classify(make(body=body), NOW, ME).notes == [], body

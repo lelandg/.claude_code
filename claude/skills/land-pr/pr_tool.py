@@ -187,13 +187,41 @@ def _lf(body: str) -> str:
     return (body or "").replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _plain(text: str, limit: int = 80) -> str:
+    """Body text fit to print: no control characters, one line, short."""
+    flat = " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
+    return flat if len(flat) <= limit else flat[:limit - 1] + "…"
+
+
 def _result(raw: str) -> str:
     """A record's result, or '' when it is empty or a negative. The commits
     it names are not a result: `(ccccccc)` alone records no review, and
     `(ccccccc) not run` is as negative as `not run`."""
     text = raw.strip(" \t*`_-")
     words = SHA_TOKEN.sub(" ", text).strip(" \t*`_-()[]{},.:;")
-    return "" if not words or EVIDENCE_NEGATION.match(words) else text
+    return "" if not words or _negative(words) else text
+
+
+# A label before the status: "Neon:", "astra-x (xhigh):".
+_LABEL = re.compile(r"^[^\s:()]+(?:\s+\([^)]*\))?\s*:\s*")
+
+
+def _negative(words: str) -> bool:
+    """Is this result a negative? The status may open it ("failed"), follow
+    a label or two ("Neon: failed"), or follow a name ("astra not run"). A
+    negative word later on ("... astra-x failed on Windows") is a detail of
+    a result, not its status, and does not make it one."""
+    candidates, rest = [words], words
+    for _ in range(2):
+        m = _LABEL.match(rest)
+        if not m:
+            break
+        rest = rest[m.end():]
+        candidates.append(rest)
+    first = words.split(None, 1)
+    if len(first) == 2:
+        candidates.append(first[1].lstrip(" :,-"))
+    return any(c and EVIDENCE_NEGATION.match(c) for c in candidates)
 
 
 def adversarial_review(body: str, heads: list[str]) -> tuple[str, list[str]]:
@@ -235,8 +263,8 @@ def council_records(body: str) -> list[CouncilRecord]:
         if not tokens:
             continue
         member, *rest = tokens
-        member = member.strip(" *`_:,")
-        text = rest[0].strip() if rest else ""
+        member = _plain(member.strip(" *`_:,"), 40)
+        text = _plain(rest[0].strip(), 120) if rest else ""
         if not member:
             continue
         out.append(CouncilRecord(member, text, not _result(text),
@@ -1114,7 +1142,6 @@ def classify(pr: PR, now: datetime, trusted: set[str],
     if pr.state != "OPEN":
         return Verdict(pr.state)
     idle_days = (now - pr.updated).days
-    notes = [n for n in (council_note(pr),) if n]
 
     def verdict(state: str, *reasons: str) -> Verdict:
         # A READY PR nobody has touched for weeks was parked on purpose or
@@ -1122,6 +1149,10 @@ def classify(pr: PR, now: datetime, trusted: set[str],
         # asked by name; `sweep` does not.
         stale = state not in ("WAITING", "SUPERSEDED", "EXTERNAL", "ELSEWHERE") \
             and idle_days >= STALE_DAYS
+        # The council note quotes the PR body, so it is shown only for a PR
+        # the owner lands: anyone can edit an outsider's PR body.
+        notes = [] if state in ("EXTERNAL", "ELSEWHERE") else [
+            n for n in (council_note(pr),) if n]
         return Verdict(state, list(reasons), stale, notes)
 
     # A bot's autofix draft never lands (it is folded into its source or
