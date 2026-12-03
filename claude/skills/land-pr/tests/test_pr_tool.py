@@ -795,7 +795,7 @@ def test_council_lines_are_read_head_bound_and_never_gate():
     assert earlier.state == "READY"
     note = earlier.notes[0]
     assert "neon reviewed this head" in note
-    assert "astra reviewed 0123abcd, 2 commits before this head" in note
+    assert "astra reviewed 0123abcde, 2 commits before this head" in note
     assert "re-run the council unless" in note
     # Owed, unbound, and a commit that is not in the PR.
     other = verdict("Council review: astra owed: auth\n"
@@ -880,6 +880,49 @@ def test_retrigger_hint_names_the_coderabbit_command():
     unknown = pt.classify(make(reviewed_head=False, reviewer_active=True,
                                head_committed=NOW - timedelta(hours=2)), NOW, ME)
     assert "@coderabbitai full review" in unknown.reasons[0]
+
+
+def test_review_records_findings_of_the_council_review_round():
+    files = ["lib/auth/session.ts"]
+    # F1: every proven lander commit between the code and the head counts.
+    # A1 code, B1 an earlier release bump, then a re-cut ending at C1.
+    a1, b1, c1 = "a1" + "0" * 38, "b1" + "0" * 38, "c1" + "0" * 38
+    chain = dict(head_oid=c1, code_oid=a1, mech_oids=[b1, c1],
+                 commit_oids=[a1, b1, c1], subjects=["fix", "bump", "re-cut"])
+    v = pt.classify(make(files=files, body="Adversarial review: clean (b100000)",
+                         **chain), NOW, ME)
+    assert v.state == "READY", v.reasons
+    v = pt.classify(make(body="Council review: astra clean (b100000)", **chain),
+                    NOW, ME)
+    assert v.notes == ["council: astra reviewed this head"]
+    # F2: a review that did not run is never a result, head named or not.
+    for body in ("Adversarial review: owed: auth (aaaaaaa)",
+                 "Adversarial review: incomplete (aaaaaaa)",
+                 "Adversarial review: failed: exit 10 (aaaaaaa)",
+                 "Adversarial review: FAILED (aaaaaaa)",
+                 "Adversarial review: timed out (aaaaaaa)"):
+        assert state(files=files, body=body) == "REVIEW", body
+    # F4: a CRLF body (the web editor's) parses like an LF one; a tab splits.
+    assert state(files=files, body="x\r\nAdversarial review: -\r\ny") == "REVIEW"
+    v = pt.classify(make(files=files, body="Adversarial review: -\r\n"), NOW, ME)
+    assert "has no `Adversarial review:" in v.reasons[0]
+    assert state(files=files, body="Adversarial review: clean (aaaaaaa)\r\n") == "READY"
+    crlf = pt.classify(make(body="Council review: astra\r\n"
+                                 "Council review: neon\tclean (aaaaaaa)\r\n"),
+                       NOW, ME)
+    assert crlf.notes == ["council: neon reviewed this head; astra did not review"]
+    # F3 and F5: one entry per member, case aside; the commit shown is the one
+    # measured, not the last hex-looking word on the line.
+    oids = [OLD, "1" * 40, CODE]
+    v = pt.classify(make(head_oid=CODE, commit_oids=oids, subjects=["a", "b", "c"],
+                         body="Council review: neon owed: timeout\n"
+                              "Council review: Neon clean (1111111), 20261203\n"
+                              "Council review: astra findings (0123abcd)\n"
+                              "Council review: ASTRA owed: auth"), NOW, ME)
+    assert v.notes == ["council: Neon reviewed 111111111, 1 commit before this "
+                       "head; astra reviewed 0123abcde, 2 commits before this "
+                       "head (re-run the council unless the commits since only "
+                       "fix review findings)"]
 
 
 # ---- findings from the Codex review, 2026-11-11 ---------------------------

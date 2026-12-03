@@ -155,7 +155,9 @@ EVIDENCE_NEGATION = re.compile(
     # that is not directly followed by what was looked for is a negative.
     r"^(none\b"
     r"|no\b(?!\s+(?:findings?|issues?|problems?|defects?|bugs?|concerns?)\b)"
-    r"|not\b|n/?a\b|skipped|pending|todo|tbd|to do|later)", re.I)
+    r"|not\b|n/?a\b|skipped|pending|todo|tbd|to do|later"
+    # How the council records a member that did not review: never a result.
+    r"|owed\b|fail(?:ed|ure|s)?\b|incomplete\b|error\b|timed? ?out\b)", re.I)
 EVIDENCE_FORMAT = "Adversarial review: <result and where it ran> (<head sha>)"
 # The review council's record, one line per member (model-delegation.md):
 #     Council review: astra clean, 0 findings (1e29f0a)
@@ -180,9 +182,14 @@ def names_any(text: str, oids: list[str]) -> bool:
     return any(o.startswith(t) for t in named_commits(text) for o in full)
 
 
+def _lf(body: str) -> str:
+    """The body with LF line ends: on a CRLF body `(\\S.*)$` keeps the "\\r"."""
+    return (body or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _result(raw: str) -> str:
     """A record's result, or '' when it is empty or a negative."""
-    text = raw.strip(" *`_-")
+    text = raw.strip(" \t*`_-")
     return "" if not text or EVIDENCE_NEGATION.match(text) else text
 
 
@@ -194,7 +201,7 @@ def adversarial_review(body: str, heads: list[str]) -> tuple[str, list[str]]:
     ("unbound", [])     lines with a result name no commit at all
     ("absent", [])      no line with a result
     """
-    results = [r for m in SENSITIVE_EVIDENCE.finditer(body or "")
+    results = [r for m in SENSITIVE_EVIDENCE.finditer(_lf(body))
                if (r := _result(m.group(1)))]
     if not results:
         return "absent", []
@@ -218,14 +225,14 @@ class CouncilRecord:
 
 def council_records(body: str) -> list[CouncilRecord]:
     out = []
-    for m in COUNCIL_LINE.finditer(body or ""):
-        member, _, rest = m.group(1).strip(" *`_-").partition(" ")
+    for m in COUNCIL_LINE.finditer(_lf(body)):
+        member, *rest = m.group(1).strip(" \t*`_-").split(None, 1)
         member = member.strip(" *`_:,")
-        rest = rest.strip()
+        text = rest[0].strip() if rest else ""
         if not member:
             continue
-        owed = (not _result(rest)) or bool(re.match(r"owed\b", rest, re.I))
-        out.append(CouncilRecord(member, rest, owed, named_commits(rest)))
+        out.append(CouncilRecord(member, text, not _result(text),
+                                 named_commits(text)))
     return out
 
 # Folders that hold local clones, searched as <root>/<repo> and
@@ -994,21 +1001,23 @@ def is_sensitive(pr: PR) -> bool:
 
 
 def review_heads(pr: PR) -> list[str]:
-    """The commits a review record may name to cover the head: the head
-    itself, and the last commit before the lander's own (which add no code)."""
-    return list(dict.fromkeys(o for o in (pr.code_oid, pr.head_oid) if o))
+    """The commits a review record may name to cover the head: the last
+    commit with code, every proven lander commit after it (they add no code;
+    see head_facts), and the head itself."""
+    return list(dict.fromkeys(
+        o for o in (pr.code_oid, *pr.mech_oids, pr.head_oid) if o))
 
 
-def commits_behind(pr: PR, named: list[str]) -> int | None:
-    """How many of the PR's commits came after the newest one `named` (up to
-    the last commit with code), or None when none of them is in the PR."""
+def commits_behind(pr: PR, named: list[str]) -> tuple[int, str] | None:
+    """(how many of the PR's commits came after the newest one `named`, up to
+    the last commit with code; that commit), or None when none is in the PR."""
     oids = [o.lower() for o in pr.commit_oids]
     hits = [i for i, o in enumerate(oids) for t in named if o.startswith(t)]
     if not hits:
         return None
     code = pr.code_oid.lower() if pr.code_oid else (oids[-1] if oids else "")
     last = oids.index(code) if code in oids else len(oids) - 1
-    return max(0, last - max(hits))
+    return max(0, last - max(hits)), oids[max(hits)]
 
 
 def council_note(pr: PR) -> str:
@@ -1018,24 +1027,34 @@ def council_note(pr: PR) -> str:
     if not records:
         return ""
     heads = review_heads(pr)
-    on_head = list(dict.fromkeys(r.member for r in records
-                                 if not r.owed and names_any(r.text, heads)))
+    members: dict[str, list[CouncilRecord]] = {}
+    for r in records:
+        members.setdefault(r.member.lower(), []).append(r)
+    on_head, rest = [], []
+    for recs in members.values():
+        if any(not r.owed and names_any(r.text, heads) for r in recs):
+            on_head.append(recs[0].member)
+        else:
+            reviewed = [r for r in recs if not r.owed]
+            rest.append((reviewed or recs)[-1])
     parts = [f"{', '.join(on_head)} reviewed this head"] if on_head else []
     stale = False
-    for r in records:
-        if r.member in on_head:
-            continue
+    for r in rest:
         if r.owed:
             parts.append(f"{r.member} {r.text or 'did not review'}")
         elif not r.commits:
             parts.append(f"{r.member} names no commit")
         else:
-            behind = commits_behind(pr, r.commits)
+            found = commits_behind(pr, r.commits)
             stale = True
-            parts.append(f"{r.member} reviewed {r.commits[-1][:9]}, "
-                         + (f"{behind} commit{'s' if behind != 1 else ''} "
-                            "before this head" if behind is not None
-                            else "not a commit of this PR"))
+            if found is None:
+                parts.append(f"{r.member} reviewed {r.commits[-1][:9]}, "
+                             "not a commit of this PR")
+            else:
+                behind, oid = found
+                parts.append(f"{r.member} reviewed {oid[:9]}, {behind} "
+                             f"commit{'s' if behind != 1 else ''} before "
+                             "this head")
     note = "council: " + "; ".join(parts)
     if stale:
         note += (" (re-run the council unless the commits since only fix "
