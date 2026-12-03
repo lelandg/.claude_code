@@ -95,7 +95,7 @@ a PR title or a file; the lander assigns it at merge.
 | `THREADS` | unresolved review threads | fix or answer each, then resolve it |
 | `FAILING` | a check failed, or one never reported on the head within 30 min | fix and push, or re-run it |
 | `CONFLICT` | conflicts with the base branch | merge base in, resolve |
-| `REVIEW` | auth / billing / migration paths, no adversarial review recorded | run the review council's adversarial pass (read-only; `~/.claude/instructions/model-delegation.md`, "Review council"), then add the line `Adversarial review: <result>` to the PR body with its real result |
+| `REVIEW` | auth / billing / migration paths, no adversarial review recorded for the current head | run the review council's adversarial pass on the head (read-only; `~/.claude/instructions/model-delegation.md`, "Review council"), then add the line `Adversarial review: <result> (<head sha>)` to the PR body with its real result |
 | `BLOCKED` | a branch rule refuses the merge | read `gh pr merge` output |
 | `SUPERSEDED` | autofix draft whose source PR merged or closed | `sweep --apply` closes it |
 | `AUTOFIX` | autofix draft, source still open | fold into the source, or close |
@@ -149,6 +149,15 @@ accounts; the signed-in account is always included), and `trusted_bots`,
 which replaces the default bot list (`["dependabot"]`), names without
 `[bot]`.
 
+Four more optional keys name the automated reviewers, each replacing one of
+the tool's default lists: `reviewer_bots` (bot logins whose reviews count;
+default `coderabbitai`, `greptile-apps`, `copilot-pull-request-reviewer`,
+`claude`), `reviewer_checks` (check names that are a review, `*` and `?`
+allowed; default `coderabbit*`, `greptile*`), and `advisory_bots` /
+`advisory_checks` (reviewers never owed a review of a new head; default
+GrepTile). A key that is absent keeps the default; one that is not a list of
+names is an error.
+
 Owners are taken from `--owner`, then `PR_TOOL_OWNERS=a,b`, then the config
 file, then the account `gh` is signed in as. With nothing set, `status` says
 it is surveying only the signed-in account: PRs in an organization's
@@ -160,22 +169,29 @@ file that exists but cannot be parsed is an error, not a silent default.
 ## Policy lives at the top of the tool
 
 `STALE_DAYS`, `REVIEW_GRACE_MIN`, `SETTLE_MIN`, `MISSING_CHECK_MIN`,
-`REVIEWER_BOTS`, `REVIEWER_CHECKS`, `ADVISORY_BOTS`, `ADVISORY_CHECKS`
-(reviewers never owed a review of a new head), `SHIPS_NOTHING` (paths that need no
-version bump), `SENSITIVE` (paths that need the adversarial review) and
-`PROSE` (markdown, never sensitive whatever its name says) are
-constants at the top of `pr_tool.py`. Change behavior there, not in the logic
-below.
+`RETRIGGER` (how to ask a reviewer for a review it owes), `SHIPS_NOTHING`
+(paths that need no version bump), `SENSITIVE` (paths that need the
+adversarial review) and `PROSE` (markdown, never sensitive whatever its name
+says) are constants at the top of `pr_tool.py`. Change behavior there, not in
+the logic below. The reviewer lists (`REVIEWER_BOTS`, `REVIEWER_CHECKS`,
+`ADVISORY_BOTS`, `ADVISORY_CHECKS`) are there too, but only as defaults: the
+config file's keys replace them per machine.
 
-`REVIEWER_BOTS` and `REVIEWER_CHECKS` list the automated reviewers that post
-on GitHub (CodeRabbit, GrepTile and the like). They are not the review
-council and do not close it: the council
-(`~/.claude/instructions/model-delegation.md`, "Review council") reviews the
-committed branch before the PR opens, and its record is one
-`Council review: <member> ...` line per member in the PR body. The lander
-does not read those lines; of the pre-PR reviews it checks only the
-`Adversarial review:` line on a sensitive PR. A council member that could
-not run is recorded as `owed: <reason>` and never holds a PR back.
+The reviewer lists name the automated reviewers that post on GitHub
+(CodeRabbit, GrepTile and the like). They are not the review council and do
+not close it: the council (`~/.claude/instructions/model-delegation.md`,
+"Review council") reviews the committed branch before the PR opens, and its
+record is one `Council review: <member> <verdict>, <n> findings (<head sha>)`
+line per member in the PR body. The lander reads those lines head-bound and
+**reports** them (`status`, `land`, and `notes` in `--json`): which members
+reviewed this head, which reviewed an earlier commit and how many commits
+ago, which are owed. That is information, never a gate: a council member that
+could not run is recorded as `owed: <reason>` and never holds a PR back, and
+a commit that only fixes review findings needs no re-run, which the tool
+cannot tell apart from one that does. Re-run the council when the note says
+an earlier commit and the commits since are more than review fixes. Of the
+pre-PR reviews only the `Adversarial review:` line on a sensitive PR is a
+gate.
 
 `ADVISORY_BOTS` and `ADVISORY_CHECKS` (GrepTile) name the reviewers that are
 **advisory**: a review of the head by one still counts, and its findings are
@@ -208,7 +224,10 @@ so waiting for it never ends.
   once a reviewer has really reviewed something on the PR.
 - **Once a reviewer has reviewed a PR, the head needs its review.** Its
   silence on a new head is WAITING for 30 minutes, then `FAILING`, never
-  READY: re-trigger it. Advisory reviewers (GrepTile) are exempt: their
+  READY: re-trigger it. For CodeRabbit the reason names the command:
+  comment `@coderabbitai full review` once. That is for a review missing on
+  the head only, never after an ordinary push (the incremental review covers
+  a push, and a full review is billed per file). Advisory reviewers (GrepTile) are exempt: their
   review of an earlier commit owes nothing on the head, and a PR only they
   reviewed lands on the 15-minute grace. The 15-minute grace applies only
   where no non-advisory reviewer has ever acted. This holds for bot
@@ -230,9 +249,14 @@ so waiting for it never ends.
   CodeRabbit puts comments on lines outside the diff there, not in threads,
   and a body has no "resolved" state to read. Read the review itself before
   landing; the tool can only tell you a review of the head exists.
-- **The record for a sensitive PR is a line of its own:**
-  `Adversarial review: <result and where it ran>`. The word alone, an empty
-  result, or `none` / `not run` / `pending` does not count.
+- **The record for a sensitive PR is a line of its own, naming the head it
+  reviewed:** `Adversarial review: <result and where it ran> (<head sha>)`.
+  The word alone, an empty result, or `none` / `not run` / `pending` does not
+  count. The line counts only while a commit it names (7 or more hex digits)
+  is the head, or the last commit before the lander's own release bump or
+  base merge. A push after the review makes it `REVIEW` again: review the
+  new commits and record the new head. A line that names no commit never
+  counts; if the review did cover the head, add its sha to the line.
 - **`land` on a merged PR finishes it.** If a run died after the merge, or the
   tag was refused, run the same command again: it tags the merge commit if
   the version is untagged, deletes the branch if it is still as merged, and
