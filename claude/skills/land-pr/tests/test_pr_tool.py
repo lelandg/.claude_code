@@ -941,8 +941,17 @@ def test_review_records_findings_of_the_council_review_round():
     for body in ("Adversarial review: findings reconciled (neon-x ran; astra-x "
                  "failed on Windows file access) (aaaaaaa)",
                  "Adversarial review: Neon: no findings (aaaaaaa)",
-                 "Adversarial review: 2 findings, both fixed in aaaaaaa"):
+                 "Adversarial review: 2 findings, both fixed in aaaaaaa",
+                 "Adversarial review: clean, no blocking issues (aaaaaaa)"):
         assert state(files=files, body=body) == "READY", body
+    # CodeRabbit, third round: a status after its comma is detail, but a name
+    # before a bare "no" still makes it the status.
+    assert state(files=files, body="Adversarial review: astra no, not run "
+                                   "(aaaaaaa)") == "REVIEW"
+    # ...and a long council line keeps its commit: shortened only to print.
+    long_line = "Council review: astra clean, 0 findings, " + "detail " * 40 + "(aaaaaaa)"
+    assert pt.classify(make(body=long_line), NOW, ME).notes == [
+        "council: astra reviewed this head"]
     # Body text in a note is printable, one line, short; and an outsider's
     # PR (anyone can edit its body) gets no note at all.
     v = pt.classify(make(body="Council review: astra\x1b[2J owed: " + "x" * 300),

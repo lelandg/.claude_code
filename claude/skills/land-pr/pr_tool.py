@@ -187,10 +187,12 @@ def _lf(body: str) -> str:
     return (body or "").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _plain(text: str, limit: int = 80) -> str:
-    """Body text fit to print: no control characters, one line, short."""
+def _plain(text: str, limit: int | None = 80) -> str:
+    """Body text fit to print: no control characters, one line, and no
+    longer than `limit` (None: any length)."""
     flat = " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
-    return flat if len(flat) <= limit else flat[:limit - 1] + "…"
+    return flat if limit is None or len(flat) <= limit \
+        else flat[:limit - 1] + "…"
 
 
 def _result(raw: str) -> str:
@@ -219,7 +221,9 @@ def _negative(words: str) -> bool:
         rest = rest[m.end():]
         candidates.append(rest)
     first = words.split(None, 1)
-    if len(first) == 2:
+    # "astra not run": a name, then the status. "clean, no blocking issues":
+    # the status itself, then its detail, which is not a status.
+    if len(first) == 2 and not first[0].endswith(","):
         candidates.append(first[1].lstrip(" :,-"))
     return any(c and EVIDENCE_NEGATION.match(c) for c in candidates)
 
@@ -263,8 +267,9 @@ def council_records(body: str) -> list[CouncilRecord]:
         if not tokens:
             continue
         member, *rest = tokens
-        member = _plain(member.strip(" *`_:,"), 40)
-        text = _plain(rest[0].strip(), 120) if rest else ""
+        # Parse the whole line; it is shortened only when printed.
+        member = _plain(member.strip(" *`_:,"), None)
+        text = _plain(rest[0].strip(), None) if rest else ""
         if not member:
             continue
         out.append(CouncilRecord(member, text, not _result(text),
@@ -1072,26 +1077,27 @@ def council_note(pr: PR) -> str:
     on_head, rest = [], []
     for recs in members.values():
         if any(not r.owed and names_any(r.text, heads) for r in recs):
-            on_head.append(recs[0].member)
+            on_head.append(_plain(recs[0].member, 40))
         else:
             reviewed = [r for r in recs if not r.owed]
             rest.append((reviewed or recs)[-1])
     parts = [f"{', '.join(on_head)} reviewed this head"] if on_head else []
     stale = False
     for r in rest:
+        name = _plain(r.member, 40)    # the body's text, shortened to print
         if r.owed:
-            parts.append(f"{r.member} {r.text or 'did not review'}")
+            parts.append(f"{name} {_plain(r.text, 120) or 'did not review'}")
         elif not r.commits:
-            parts.append(f"{r.member} names no commit")
+            parts.append(f"{name} names no commit")
         else:
             found = commits_behind(pr, r.commits)
             stale = True
             if found is None:
-                parts.append(f"{r.member} reviewed {r.commits[-1][:9]}, "
+                parts.append(f"{name} reviewed {r.commits[-1][:9]}, "
                              "not a commit of this PR")
             else:
                 behind, oid = found
-                parts.append(f"{r.member} reviewed {oid[:9]}, {behind} "
+                parts.append(f"{name} reviewed {oid[:9]}, {behind} "
                              f"commit{'s' if behind != 1 else ''} before "
                              "this head")
     note = "council: " + "; ".join(parts)
