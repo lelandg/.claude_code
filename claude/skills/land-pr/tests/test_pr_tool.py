@@ -346,20 +346,68 @@ def test_review_evidence_must_name_the_head_commit():
     t0, t1 = NOW - timedelta(minutes=40), NOW - timedelta(minutes=20)
     commits = [("a1", "fix: thing", t0), ("b2", "fix: more", t1)]
     tail = [("a1", t0, ["ci"]), ("b2", t1, ["ci"])]
-    by_review = _pr(_node(commits, reviews=[("greptile-apps", "b2")],
+    by_review = _pr(_node(commits, reviews=[("coderabbitai", "b2")],
                           rollup=["ci"], tail=tail))
     by_check = _pr(_node(commits, rollup=["ci", "CodeRabbit"], tail=tail))
     # A bot comment has no commit. One posted after the push may be the bot
     # finishing its review of the commit BEFORE: it is not evidence.
     by_comment = _pr(_node(commits, comments=[("claude", t1 + timedelta(minutes=4))],
                            rollup=["ci"], tail=tail))
-    earlier = _pr(_node(commits, reviews=[("greptile-apps", "a1")],
+    earlier = _pr(_node(commits, reviews=[("coderabbitai", "a1")],
                         rollup=["ci"], tail=tail))
     assert [p.reviewed_head for p in (by_review, by_check, by_comment, earlier)] \
         == [True, True, False, False]
     assert [p.reviewer_active for p in (by_review, by_check, by_comment, earlier)] \
         == [True, True, False, True]
 
+
+
+def test_greptile_is_advisory_never_owed_a_review_of_a_new_head():
+    # 2026-12-02: GrepTile (free plan) reviews a PR once when it opens and
+    # never re-reviews a push, so kb#7, .claude_code#33 and LGP#30 sat
+    # WAITING / FAILING with every other gate green.
+    t0, t1 = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    commits = [("a1", "fix: thing", t0), ("b2", "fix: address review", t1)]
+    only_greptile = _pr(_node(commits, reviews=[("greptile-apps", "a1")],
+                              rollup=["ci"],
+                              tail=[("a1", t0, ["ci", "Greptile Review"]),
+                                    ("b2", t1, ["ci"])]))
+    assert only_greptile.expected_checks == []
+    assert only_greptile.reviewer_active is False
+    assert pt.classify(only_greptile, NOW, ME).state == "READY"
+    # CodeRabbit on the head, GrepTile only on the first commit: READY.
+    with_rabbit = _pr(_node(commits, reviews=[("greptile-apps", "a1")],
+                            rollup=["ci", "CodeRabbit"],
+                            tail=[("a1", t0, ["ci", "Greptile Review", "CodeRabbit"]),
+                                  ("b2", t1, ["ci", "CodeRabbit"])]))
+    assert with_rabbit.expected_checks == ["CodeRabbit"]   # and it is there
+    assert pt.classify(with_rabbit, NOW, ME).state == "READY"
+    # CodeRabbit stays owed: it reviewed a1 and is missing on b2.
+    rabbit_missing = _pr(_node(commits, rollup=["ci"],
+                               tail=[("a1", t0, ["ci", "Greptile Review", "CodeRabbit"]),
+                                     ("b2", t1, ["ci"])]))
+    assert rabbit_missing.expected_checks == ["CodeRabbit"]
+    assert pt.classify(rabbit_missing, NOW, ME).state != "READY"
+    # A GrepTile review OF the head is still evidence that it was reviewed.
+    on_head = _pr(_node(commits, reviews=[("greptile-apps", "b2")],
+                        rollup=["ci"], tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci"])]))
+    assert on_head.reviewed_head is True
+    # ...but never a stand-in for a reviewer that is owed (CodeRabbit on #34):
+    # CodeRabbit reviewed a1, GrepTile reviewed b2, nothing from CodeRabbit on b2.
+    standin = _pr(_node(commits, reviews=[("coderabbitai", "a1"),
+                                          ("greptile-apps", "b2")],
+                        rollup=["ci"],
+                        tail=[("a1", t0, ["ci", "Greptile Review"]),
+                              ("b2", t1, ["ci"])]))
+    assert standin.reviewer_active is True and standin.reviewed_head is False
+    assert pt.classify(standin, NOW, ME).state == "FAILING"
+    # The same with CodeRabbit's check passing on b2: reviewed.
+    both = _pr(_node(commits, reviews=[("coderabbitai", "a1"),
+                                       ("greptile-apps", "b2")],
+                     rollup=["ci", "CodeRabbit"],
+                     tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci", "CodeRabbit"])]))
+    assert both.reviewed_head is True
+    assert pt.classify(both, NOW, ME).state == "READY"
 
 def test_a_paused_reviewer_has_not_reviewed_the_head():
     # .claude_code#13, 2026-11-11: CodeRabbit auto-paused ("Latest commit, not
@@ -453,13 +501,13 @@ LANDER = [("m2", "Merge remote-tracking branch 'origin/main' into HEAD"),
 def test_landers_own_commits_keep_the_review_only_when_proven():
     t0, t1, t2 = (NOW - timedelta(minutes=m) for m in (60, 10, 9))
     commits = [("a1", "fix: thing", t0), (*LANDER[0], t1), (*LANDER[1], t2)]
-    node = _node(commits, reviews=[("greptile-apps", "a1")], rollup=["ci"],
-                 tail=[("a1", t0, ["ci", "Greptile Review"]),
+    node = _node(commits, reviews=[("coderabbitai", "a1")], rollup=["ci"],
+                 tail=[("a1", t0, ["ci", "CodeRabbit"]),
                        ("m2", t1, []), ("r3", t2, ["ci"])])
     proven = _pr(node, mechanical={"m2", "r3"})
     assert proven.reviewed_head is True
-    # The code was reviewed and the bump adds none: GrepTile, which never
-    # re-reviews a push, is not expected again on it.
+    # The code was reviewed and the bump adds none: the reviewer is not
+    # expected again on it.
     assert proven.expected_checks == []
     assert pt.classify(proven, NOW, ME).state == "READY"
     # An owner's approval of a1 still covers the PR after the lander's bump.
@@ -468,7 +516,7 @@ def test_landers_own_commits_keep_the_review_only_when_proven():
     # only a claim, so the head counts as unreviewed code.
     claimed = _pr(node)
     assert claimed.reviewed_head is False
-    assert claimed.expected_checks == ["Greptile Review"]
+    assert claimed.expected_checks == ["CodeRabbit"]
     assert claimed.code_oid == "r3"
     assert pt.classify(claimed, NOW, ME).state == "WAITING"
     # Proof stops at the first commit that fails it: r3 alone is not enough
@@ -613,13 +661,16 @@ def test_gates_added_by_the_third_review_round():
                     NOW, ME)
     assert v.state == "FAILING" and "still running 7 h" in v.reasons[0]
 
-    # Punctuated and qualified negatives are still negatives.
+    # Punctuated and qualified negatives are still negatives, even when they
+    # name the head.
     sensitive = ["lib/auth/session.ts"]
-    for body in ("Adversarial review: No.", "Adversarial review: no!",
-                 "Adversarial review: no, not run", "Adversarial review: NO"):
+    for body in ("Adversarial review: No. (aaaaaaa)",
+                 "Adversarial review: no! aaaaaaa",
+                 "Adversarial review: no, not run (aaaaaaa)",
+                 "Adversarial review: NO aaaaaaa"):
         assert state(files=sensitive, body=body) == "REVIEW", body
-    for body in ("Adversarial review: no findings (codex)",
-                 "Adversarial review: No issues."):
+    for body in ("Adversarial review: no findings (codex) (aaaaaaa)",
+                 "Adversarial review: No issues. aaaaaaa"):
         assert state(files=sensitive, body=body) == "READY", body
 
 
@@ -667,10 +718,11 @@ def test_survey_classifies_with_the_owners_it_was_given(monkeypatch):
 def test_sensitive_paths_need_recorded_adversarial_review():
     files = ["lib/auth/session.ts"]
     assert state(files=files) == "REVIEW"
-    assert state(files=files, body="Adversarial Codex review: clean") == "READY"
-    ok = ["Adversarial review: clean (codex, gpt-6-astra high)",
-          "- **Adversarial review:** 2 findings, both fixed in abc1234",
-          "## Checks\n\n> Adversarial Codex review: no findings\n\nmore text"]
+    # make() puts the head at "a" * 40; every record below names it.
+    assert state(files=files, body="Adversarial Codex review: clean aaaaaaa") == "READY"
+    ok = ["Adversarial review: clean (codex, gpt-6-astra high) (aaaaaaa)",
+          "- **Adversarial review:** 2 findings, both fixed in aaaaaaa",
+          "## Checks\n\n> Adversarial Codex review: no findings (aaaaaaaaaa)\n\nmore text"]
     for body in ok:
         assert state(files=files, body=body) == "READY", body
     # The word is not the record. Neither is the line without a result.
@@ -688,6 +740,257 @@ def test_sensitive_paths_need_recorded_adversarial_review():
     assert "Adversarial review: <result" in v.reasons[0]
     # a test file with 'auth' in its name ships nothing and is not sensitive
     assert state(files=["tests/test_auth.py"]) == "READY"
+    # Prose about auth is not auth code (a docs vault, 2026-12-02)...
+    assert state(files=["30-product-specs/app/auth-and-sessions.md",
+                        "10-runbooks/license-issuance.MD"]) == "READY"
+    # ...but it does not excuse real code beside it, nor a dependency list.
+    assert state(files=["specs/auth.md", "lib/auth/session.ts"]) == "REVIEW"
+    assert state(files=["requirements-auth.txt"]) == "REVIEW"
+
+
+# ---- head-bound review records (rb-0063, 2026-12-03) ------------------------
+
+HEAD, CODE, OLD = "c" * 40, "b" * 40, "0123abcd" + "e" * 32
+
+
+def test_adversarial_review_counts_only_for_the_head_it_names():
+    files = ["lib/auth/session.ts"]
+
+    def verdict(body, **kw):
+        kw.setdefault("head_oid", HEAD)
+        return pt.classify(make(files=files, body=body, **kw), NOW, ME)
+
+    # Names the head: short, full, upper case, inside punctuation.
+    for body in ("Adversarial review: clean (codex) (ccccccc)",
+                 f"Adversarial review: clean, {HEAD}",
+                 "Adversarial review: no findings [CCCCCCCCC]."):
+        assert verdict(body).state == "READY", body
+    # Names an earlier head: it stops counting once commits land after it.
+    v = verdict("Adversarial review: clean (codex) (0123abcd)")
+    assert v.state == "REVIEW"
+    assert "names 0123abcd, not this head (ccccccccc)" in v.reasons[0]
+    # Names no commit at all: it never counts, and says how to fix it.
+    v = verdict("Adversarial review: clean (codex, gpt-6-astra high)")
+    assert v.state == "REVIEW" and "names no commit" in v.reasons[0]
+    # Six hex digits are a word, not a commit.
+    assert "names no commit" in verdict("Adversarial review: clean cccccc").reasons[0]
+    # One line on the head is enough beside a stale one.
+    assert verdict("Adversarial review: 2 findings (0123abcd)\n"
+                   "Adversarial review: clean after fixes (ccccccc)").state == "READY"
+    # The lander's own commits on top add no code: the last commit with code
+    # is what the review names, and naming the head itself counts too.
+    lander = dict(code_oid=CODE, mech_oids=[HEAD])
+    assert verdict("Adversarial review: clean (bbbbbbb)", **lander).state == "READY"
+    assert verdict("Adversarial review: clean (ccccccc)", **lander).state == "READY"
+    # A negative result naming the head is still a negative.
+    assert verdict("Adversarial review: not run (ccccccc)").state == "REVIEW"
+    # No record and nothing sensitive: exactly as before.
+    assert state(head_oid=HEAD) == "READY"
+    v = verdict("")
+    assert v.state == "REVIEW" and "has no `Adversarial review:" in v.reasons[0]
+
+
+def test_council_lines_are_read_head_bound_and_never_gate():
+    oids = [OLD, "1" * 40, CODE]
+    base = dict(head_oid=CODE, commit_oids=oids, subjects=["a", "b", "c"])
+
+    def verdict(body, **kw):
+        return pt.classify(make(body=body, **{**base, **kw}), NOW, ME)
+
+    # No council lines: no note, verdict untouched.
+    assert verdict("").notes == [] and verdict("").state == "READY"
+    # Headings and the runner's summary title are not records.
+    assert verdict("## Council review\n\n# Council review: main...feat").notes == []
+    on_head = verdict("Council review: astra clean, 0 findings (bbbbbbb)\n"
+                      "Council review: neon findings, 2 findings (bbbbbbb)")
+    assert on_head.state == "READY"
+    assert on_head.notes == ["council: astra, neon reviewed this head"]
+    # An earlier commit: reported with the distance, still never a gate.
+    earlier = verdict("Council review: astra clean, 0 findings (0123abcd)\n"
+                      "Council review: neon clean, 0 findings (bbbbbbb)")
+    assert earlier.state == "READY"
+    note = earlier.notes[0]
+    assert "neon reviewed this head" in note
+    assert "astra reviewed 0123abcde, 2 commits before this head" in note
+    assert "re-run the council unless" in note
+    # Owed, unbound, and a commit that is not in the PR.
+    other = verdict("Council review: astra owed: auth\n"
+                    "Council review: neon clean, 0 findings\n"
+                    "- **Council review:** copilot clean (fedcba9)")
+    assert other.state == "READY"
+    assert other.notes == ["council: astra owed: auth; neon names no commit; "
+                           "copilot reviewed fedcba9, not a commit of this PR "
+                           "(re-run the council unless the commits since only "
+                           "fix review findings)"]
+    # The lander's own commits after the reviewed one are not "since".
+    lander = verdict("Council review: astra clean (bbbbbbb)", head_oid=HEAD,
+                     code_oid=CODE, commit_oids=oids + [HEAD])
+    assert lander.notes == ["council: astra reviewed this head"]
+    # A council line never stands in for the adversarial record.
+    sensitive = verdict("Council review: astra clean (bbbbbbb)",
+                        files=["lib/auth/session.ts"])
+    assert sensitive.state == "REVIEW"
+    assert sensitive.notes == ["council: astra reviewed this head"]
+
+
+def test_reviewer_lists_come_from_the_config_file(monkeypatch, tmp_path):
+    t0, t1 = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    commits = [("a1", "fix: thing", t0), ("b2", "fix: more", t1)]
+
+    def use(cfg: dict, name: str):
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        monkeypatch.setenv("PR_TOOL_CONFIG", str(path))
+
+    rabbit_missing = _node(commits, rollup=["ci"],
+                           tail=[("a1", t0, ["ci", "CodeRabbit"]), ("b2", t1, ["ci"])])
+    copilot_on_head = _node(commits, reviews=[("copilot-pull-request-reviewer", "b2")],
+                            rollup=["ci"], tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci"])])
+    # Defaults, no config file: as before.
+    assert _pr(rabbit_missing).expected_checks == ["CodeRabbit"]
+    assert _pr(copilot_on_head).reviewed_head is True
+    # advisory_checks replaces the default: CodeRabbit is no longer owed.
+    use({"advisory_checks": ["greptile*", "coderabbit*"]}, "advisory")
+    assert _pr(rabbit_missing).expected_checks == []
+    assert pt.classify(_pr(rabbit_missing), NOW, ME).state == "READY"
+    # reviewer_bots replaces the default: Copilot is no longer a reviewer.
+    use({"reviewer_bots": ["coderabbitai[bot]"]}, "bots")
+    assert _pr(copilot_on_head).reviewed_head is False
+    assert _pr(_node(commits, reviews=[("coderabbitai", "b2")], rollup=["ci"],
+                     tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci"])])).reviewed_head
+    # reviewer_checks: a check that is not listed is not a review.
+    use({"reviewer_checks": ["sourcery*"]}, "checks")
+    assert _pr(rabbit_missing).expected_checks == []
+    # advisory_bots: a listed bot's earlier review owes nothing on the head.
+    use({"advisory_bots": ["coderabbitai"]}, "advisory-bots")
+    earlier = _pr(_node(commits, reviews=[("coderabbitai", "a1")], rollup=["ci"],
+                        tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci"])]))
+    assert earlier.reviewer_active is False
+    # A malformed list is an error, never a silent default.
+    use({"reviewer_bots": "coderabbitai"}, "broken")
+    with pytest.raises(pt.ToolError):
+        _pr(copilot_on_head)
+    # CodeRabbit on #34: whatever the PR's data, every list is checked. A PR
+    # with no reviews and no reviewer checks never reaches any of the four.
+    bare = _node(commits, rollup=["ci"], tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci"])])
+    for key in ("reviewer_bots", "advisory_bots", "reviewer_checks", "advisory_checks"):
+        use({key: [1, 2]}, f"broken-{key}")
+        with pytest.raises(pt.ToolError):
+            _pr(bare)
+    # Valid empty lists are not the defaults: nothing at all is a reviewer.
+    use({"reviewer_bots": [], "reviewer_checks": []}, "empty")
+    assert _pr(copilot_on_head).reviewed_head is False
+    assert _pr(rabbit_missing).expected_checks == []
+
+
+def test_retrigger_hint_names_the_coderabbit_command():
+    t0, t1 = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    commits = [("a1", "fix: thing", t0), ("b2", "fix: more", t1)]
+    # CodeRabbit reviewed a1 and never reviewed b2.
+    silent = _pr(_node(commits, reviews=[("coderabbitai", "a1")], rollup=["ci"],
+                       tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci"])]))
+    assert silent.active_reviewers == ["coderabbitai"]
+    v = pt.classify(silent, NOW, ME)
+    assert v.state == "FAILING" and "re-trigger it" in v.reasons[0]
+    assert "`@coderabbitai full review`" in v.reasons[0]
+    # Its check ran on a1 and never started on b2.
+    missing = _pr(_node(commits, rollup=["ci"],
+                        tail=[("a1", t0, ["ci", "CodeRabbit"]), ("b2", t1, ["ci"])]))
+    v = pt.classify(missing, NOW, ME)
+    assert v.state == "FAILING" and "`@coderabbitai full review`" in v.reasons[0]
+    # Another reviewer: no CodeRabbit command for it.
+    other = pt.classify(make(reviewed_head=False, reviewer_active=True,
+                             active_reviewers=["copilot-pull-request-reviewer"],
+                             head_committed=NOW - timedelta(hours=2)), NOW, ME)
+    assert other.reasons[0].endswith("has not reviewed this head: re-trigger it")
+    # Unknown who: every hint there is.
+    unknown = pt.classify(make(reviewed_head=False, reviewer_active=True,
+                               head_committed=NOW - timedelta(hours=2)), NOW, ME)
+    assert "@coderabbitai full review" in unknown.reasons[0]
+
+
+def test_review_records_findings_of_the_council_review_round():
+    files = ["lib/auth/session.ts"]
+    # F1: every proven lander commit between the code and the head counts.
+    # A1 code, B1 an earlier release bump, then a re-cut ending at C1.
+    a1, b1, c1 = "a1" + "0" * 38, "b1" + "0" * 38, "c1" + "0" * 38
+    chain = dict(head_oid=c1, code_oid=a1, mech_oids=[b1, c1],
+                 commit_oids=[a1, b1, c1], subjects=["fix", "bump", "re-cut"])
+    v = pt.classify(make(files=files, body="Adversarial review: clean (b100000)",
+                         **chain), NOW, ME)
+    assert v.state == "READY", v.reasons
+    v = pt.classify(make(body="Council review: astra clean (b100000)", **chain),
+                    NOW, ME)
+    assert v.notes == ["council: astra reviewed this head"]
+    # F2: a review that did not run is never a result, head named or not.
+    for body in ("Adversarial review: owed: auth (aaaaaaa)",
+                 "Adversarial review: incomplete (aaaaaaa)",
+                 "Adversarial review: failed: exit 10 (aaaaaaa)",
+                 "Adversarial review: FAILED (aaaaaaa)",
+                 "Adversarial review: timed out (aaaaaaa)"):
+        assert state(files=files, body=body) == "REVIEW", body
+    # F4: a CRLF body (the web editor's) parses like an LF one; a tab splits.
+    assert state(files=files, body="x\r\nAdversarial review: -\r\ny") == "REVIEW"
+    v = pt.classify(make(files=files, body="Adversarial review: -\r\n"), NOW, ME)
+    assert "has no `Adversarial review:" in v.reasons[0]
+    assert state(files=files, body="Adversarial review: clean (aaaaaaa)\r\n") == "READY"
+    crlf = pt.classify(make(body="Council review: astra\r\n"
+                                 "Council review: neon\tclean (aaaaaaa)\r\n"),
+                       NOW, ME)
+    assert crlf.notes == ["council: neon reviewed this head; astra did not review"]
+    # CodeRabbit on #34: the commit a line names is not its result.
+    for body in ("Adversarial review: (aaaaaaa)", "Adversarial review: aaaaaaa",
+                 "Adversarial review: `aaaaaaa`.",
+                 "Adversarial review: (aaaaaaa) not run",
+                 "Adversarial review: [aaaaaaa]: pending"):
+        assert state(files=files, body=body) == "REVIEW", body
+    assert state(files=files, body="Adversarial review: (aaaaaaa) clean") == "READY"
+    assert pt.classify(make(body="Council review: astra (aaaaaaa)"), NOW,
+                       ME).notes == ["council: astra (aaaaaaa)"]
+    # CodeRabbit on #34, second round: a status after a label or a name is
+    # still the status; a negative word inside a result's detail is not.
+    for body in ("Adversarial review: Neon: failed (aaaaaaa)",
+                 "Adversarial review: neon-x (xhigh): owed: auth (aaaaaaa)",
+                 "Adversarial review: astra not run (aaaaaaa)",
+                 "Adversarial review: Codex: timed out aaaaaaa"):
+        assert state(files=files, body=body) == "REVIEW", body
+    for body in ("Adversarial review: findings reconciled (neon-x ran; astra-x "
+                 "failed on Windows file access) (aaaaaaa)",
+                 "Adversarial review: Neon: no findings (aaaaaaa)",
+                 "Adversarial review: 2 findings, both fixed in aaaaaaa",
+                 "Adversarial review: clean, no blocking issues (aaaaaaa)"):
+        assert state(files=files, body=body) == "READY", body
+    # CodeRabbit, third round: a status after its comma is detail, but a name
+    # before a bare "no" still makes it the status.
+    assert state(files=files, body="Adversarial review: astra no, not run "
+                                   "(aaaaaaa)") == "REVIEW"
+    # ...and a long council line keeps its commit: shortened only to print.
+    long_line = "Council review: astra clean, 0 findings, " + "detail " * 40 + "(aaaaaaa)"
+    assert pt.classify(make(body=long_line), NOW, ME).notes == [
+        "council: astra reviewed this head"]
+    # Body text in a note is printable, one line, short; and an outsider's
+    # PR (anyone can edit its body) gets no note at all.
+    v = pt.classify(make(body="Council review: astra\x1b[2J owed: " + "x" * 300),
+                    NOW, ME)
+    assert "\x1b" not in v.notes[0] and len(v.notes[0]) < 200
+    outsider = pt.classify(make(author="someone-else",
+                                body="Council review: astra clean (aaaaaaa)"), NOW, ME)
+    assert outsider.state == "EXTERNAL" and outsider.notes == []
+    # GrepTile on #34: a record still being written is skipped, never a crash.
+    for body in ("Council review: **", "Council review: `-`", "Council review: * _"):
+        assert pt.classify(make(body=body), NOW, ME).notes == [], body
+    # F3 and F5: one entry per member, case aside; the commit shown is the one
+    # measured, not the last hex-looking word on the line.
+    oids = [OLD, "1" * 40, CODE]
+    v = pt.classify(make(head_oid=CODE, commit_oids=oids, subjects=["a", "b", "c"],
+                         body="Council review: neon owed: timeout\n"
+                              "Council review: Neon clean (1111111), 20261203\n"
+                              "Council review: astra findings (0123abcd)\n"
+                              "Council review: ASTRA owed: auth"), NOW, ME)
+    assert v.notes == ["council: Neon reviewed 111111111, 1 commit before this "
+                       "head; astra reviewed 0123abcde, 2 commits before this "
+                       "head (re-run the council unless the commits since only "
+                       "fix review findings)"]
 
 
 # ---- findings from the Codex review, 2026-11-11 ---------------------------

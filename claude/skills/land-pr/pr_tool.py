@@ -87,10 +87,28 @@ STALLED_CHECK_MIN = 360
 # it or push again), never READY.
 MISSING_CHECK_MIN = 30
 
-REVIEWER_BOTS = {"coderabbitai", "greptile-apps",
-                 "copilot-pull-request-reviewer", "claude"}
+# The automated reviewers that post on GitHub. These four lists are DEFAULTS:
+# per machine, the keys `reviewer_bots`, `reviewer_checks`, `advisory_bots`
+# and `advisory_checks` in the config file each replace one of them (a list
+# of names; bot logins without "[bot]"; check names may use * and ?).
+REVIEWER_BOTS = ["coderabbitai", "greptile-apps",
+                 "copilot-pull-request-reviewer", "claude"]
 # Check names that ARE an automated review (matched case-insensitively).
 REVIEWER_CHECKS = ["coderabbit*", "greptile*"]
+# Advisory reviewers: their review of the head still counts as evidence, and
+# their findings are threads that block like any other, but they are never
+# OWED a review. GrepTile on the free plan reviews a PR once when it opens,
+# does not re-review a push, and runs out of credits until the 1st of the
+# month (Leland, 2026-12-02), so waiting for it on a new head never ends.
+ADVISORY_BOTS = ["greptile-apps"]
+ADVISORY_CHECKS = ["greptile*"]
+# How to ask a reviewer for a review of the head it owes, by bot login or
+# check name pattern. Only for a review that is MISSING on the head (failed,
+# cancelled, never started): after an ordinary push CodeRabbit's incremental
+# review already covers the head, and a full review is billed per file.
+RETRIGGER = {"coderabbit*": "comment `@coderabbitai full review` on the PR "
+                            "once (a missing review only, never after "
+                            "an ordinary push)"}
 
 # Commits the lander itself adds. They carry no new code to review, so review
 # evidence on the last commit before them still counts for the head.
@@ -117,10 +135,18 @@ SENSITIVE = [
     "*auth*", "*billing*", "*stripe*", "*payment*", "*license*", "*licens*",
     "*/migrations/*", "migrations/*", "*.sql", "*schema.prisma",
 ]
-# The record is a line of its own with a result after the colon:
-#     Adversarial review: clean (codex, gpt-6-astra high, 2026-11-11)
+# Prose is never auth / billing / migration code, whatever its name says: a
+# docs vault's `auth-and-sessions.md` was once treated as auth code (2026-12-02).
+# Not `*.txt`: `requirements*.txt` and friends are dependency manifests.
+PROSE = ["*.md", "*.mdx", "*.markdown", "*.rst"]
+# The record is a line of its own with a result after the colon, naming the
+# commit it reviewed:
+#     Adversarial review: clean (codex, gpt-6-astra high, 2026-11-11) (1e29f0a)
 # The word alone proves nothing ("no adversarial review was run" has it too),
-# and neither does the line with an empty or negative result.
+# and neither does the line with an empty or negative result. The line counts
+# only while a commit it names (7 to 40 hex digits) is the head, or the last
+# commit before the lander's own: a review of an earlier head says nothing
+# about the commits pushed since. A line that names no commit never counts.
 SENSITIVE_EVIDENCE = re.compile(
     r"^[ \t>*-]*\**Adversarial(?:[ \t]+\w+)?[ \t]+review\**[ \t]*:"
     r"[ \t]*\**[ \t]*(\S.*)$", re.I | re.M)
@@ -129,14 +155,126 @@ EVIDENCE_NEGATION = re.compile(
     # that is not directly followed by what was looked for is a negative.
     r"^(none\b"
     r"|no\b(?!\s+(?:findings?|issues?|problems?|defects?|bugs?|concerns?)\b)"
-    r"|not\b|n/?a\b|skipped|pending|todo|tbd|to do|later)", re.I)
-EVIDENCE_FORMAT = "Adversarial review: <result and where it ran>"
+    r"|not\b|n/?a\b|skipped|pending|todo|tbd|to do|later"
+    # How the council records a member that did not review: never a result.
+    r"|owed\b|fail(?:ed|ure|s)?\b|incomplete\b|error\b|timed? ?out\b)", re.I)
+EVIDENCE_FORMAT = "Adversarial review: <result and where it ran> (<head sha>)"
+# The review council's record, one line per member (model-delegation.md):
+#     Council review: astra clean, 0 findings (1e29f0a)
+#     Council review: astra owed: auth
+# Read the same head-bound way, but only ever REPORTED: a council member that
+# could not run is never a gate, and a commit that only fixes review findings
+# needs no re-run, which the tool cannot tell from one that does.
+COUNCIL_LINE = re.compile(
+    r"^[ \t>*-]*\**Council[ \t]+review\**[ \t]*:[ \t]*\**[ \t]*(\S.*)$",
+    re.I | re.M)
+SHA_TOKEN = re.compile(r"\b[0-9a-f]{7,40}\b", re.I)
 
 
-def adversarial_review_recorded(body: str) -> bool:
-    return any(not EVIDENCE_NEGATION.match(m.group(1).strip(" *`_-"))
-               and m.group(1).strip(" *`_-")
-               for m in SENSITIVE_EVIDENCE.finditer(body or ""))
+def named_commits(text: str) -> list[str]:
+    """The commit ids a review line names, lower case, in order."""
+    return [t.lower() for t in SHA_TOKEN.findall(text or "")]
+
+
+def names_any(text: str, oids: list[str]) -> bool:
+    """Does `text` name one of these commits (a 7+ digit prefix counts)?"""
+    full = [o.lower() for o in oids if o]
+    return any(o.startswith(t) for t in named_commits(text) for o in full)
+
+
+def _lf(body: str) -> str:
+    """The body with LF line ends: on a CRLF body `(\\S.*)$` keeps the "\\r"."""
+    return (body or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _plain(text: str, limit: int | None = 80) -> str:
+    """Body text fit to print: no control characters, one line, and no
+    longer than `limit` (None: any length)."""
+    flat = " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
+    return flat if limit is None or len(flat) <= limit \
+        else flat[:limit - 1] + "…"
+
+
+def _result(raw: str) -> str:
+    """A record's result, or '' when it is empty or a negative. The commits
+    it names are not a result: `(ccccccc)` alone records no review, and
+    `(ccccccc) not run` is as negative as `not run`."""
+    text = raw.strip(" \t*`_-")
+    words = SHA_TOKEN.sub(" ", text).strip(" \t*`_-()[]{},.:;")
+    return "" if not words or _negative(words) else text
+
+
+# A label before the status: "Neon:", "astra-x (xhigh):".
+_LABEL = re.compile(r"^[^\s:()]+(?:\s+\([^)]*\))?\s*:\s*")
+
+
+def _negative(words: str) -> bool:
+    """Is this result a negative? The status may open it ("failed"), follow
+    a label or two ("Neon: failed"), or follow a name ("astra not run"). A
+    negative word later on ("... astra-x failed on Windows") is a detail of
+    a result, not its status, and does not make it one."""
+    candidates, rest = [words], words
+    for _ in range(2):
+        m = _LABEL.match(rest)
+        if not m:
+            break
+        rest = rest[m.end():]
+        candidates.append(rest)
+    first = words.split(None, 1)
+    # "astra not run": a name, then the status. "clean, no blocking issues":
+    # the status itself, then its detail, which is not a status.
+    if len(first) == 2 and not first[0].endswith(","):
+        candidates.append(first[1].lstrip(" :,-"))
+    return any(c and EVIDENCE_NEGATION.match(c) for c in candidates)
+
+
+def adversarial_review(body: str, heads: list[str]) -> tuple[str, list[str]]:
+    """How the PR body records the adversarial review of the head.
+
+    ("head", [])        a line with a result names the head: it counts
+    ("earlier", shas)   lines with a result name only other commits
+    ("unbound", [])     lines with a result name no commit at all
+    ("absent", [])      no line with a result
+    """
+    results = [r for m in SENSITIVE_EVIDENCE.finditer(_lf(body))
+               if (r := _result(m.group(1)))]
+    if not results:
+        return "absent", []
+    if any(names_any(r, heads) for r in results):
+        return "head", []
+    named = [s for r in results for s in named_commits(r)]
+    return ("earlier", list(dict.fromkeys(named))) if named else ("unbound", [])
+
+
+def adversarial_review_recorded(body: str, heads: list[str]) -> bool:
+    return adversarial_review(body, heads)[0] == "head"
+
+
+@dataclass
+class CouncilRecord:
+    member: str
+    text: str            # everything after the member's name
+    owed: bool           # the member did not review (owed: <reason>, not run)
+    commits: list[str]   # commit ids the line names
+
+
+def council_records(body: str) -> list[CouncilRecord]:
+    out = []
+    for m in COUNCIL_LINE.finditer(_lf(body)):
+        # A record still being written (`Council review: **`) is not one:
+        # skip it rather than fail the whole survey on it.
+        tokens = m.group(1).strip(" \t*`_-").split(None, 1)
+        if not tokens:
+            continue
+        member, *rest = tokens
+        # Parse the whole line; it is shortened only when printed.
+        member = _plain(member.strip(" *`_:,"), None)
+        text = _plain(rest[0].strip(), None) if rest else ""
+        if not member:
+            continue
+        out.append(CouncilRecord(member, text, not _result(text),
+                                 named_commits(text)))
+    return out
 
 # Folders that hold local clones, searched as <root>/<repo> and
 # <root>/Web/<repo>: PR_TOOL_CODE_ROOT=a;b, then `code_roots` in the config
@@ -324,6 +462,7 @@ class PR:
     review_clock: datetime | None = None   # None: same as head_pushed
     reviewed_head: bool = False            # automated review covers the head
     reviewer_active: bool = False          # a reviewer has acted on this PR
+    active_reviewers: list[str] = field(default_factory=list)  # who, owed only
     expected_checks: list[str] = field(default_factory=list)  # ran earlier
     running_workflows: list[str] = field(default_factory=list)  # unfinished
     unverifiable: list[str] = field(default_factory=list)  # truncated reads
@@ -368,8 +507,44 @@ def check_bucket(node: dict) -> tuple[str, str]:
     return name, "fail"
 
 
+def _configured(key: str, default: list[str]) -> list[str]:
+    """A reviewer list: the config file's `key` when set, else the default."""
+    names = _name_list(key)
+    return list(default) if names is None else names
+
+
+def reviewer_bots() -> set[str]:
+    return {_bot_name(b) for b in _configured("reviewer_bots", REVIEWER_BOTS)}
+
+
+def advisory_bots() -> set[str]:
+    return {_bot_name(b) for b in _configured("advisory_bots", ADVISORY_BOTS)}
+
+
+def reviewer_checks() -> list[str]:
+    return [p.lower() for p in _configured("reviewer_checks", REVIEWER_CHECKS)]
+
+
+def advisory_checks() -> list[str]:
+    return [p.lower() for p in _configured("advisory_checks", ADVISORY_CHECKS)]
+
+
 def is_reviewer_check(name: str) -> bool:
-    return any(fnmatchcase(name.lower(), p) for p in REVIEWER_CHECKS)
+    return any(fnmatchcase(name.lower(), p) for p in reviewer_checks())
+
+
+def is_owed_check(name: str) -> bool:
+    """A reviewer check that, once it has run on a PR, the head must have."""
+    return is_reviewer_check(name) and not any(
+        fnmatchcase(name.lower(), p) for p in advisory_checks())
+
+
+def retrigger_hint(reviewers: list[str]) -> str:
+    """How to ask these reviewers (bot logins or check names) for the review
+    of the head they owe. With none known, every hint there is."""
+    hints = [h for p, h in RETRIGGER.items()
+             if not reviewers or any(fnmatchcase(r.lower(), p) for r in reviewers)]
+    return "re-trigger it" + (f" ({'; '.join(hints)})" if hints else "")
 
 
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:\.\d+)?")
@@ -552,8 +727,9 @@ def head_facts(n: dict, commits: list[dict],
                   have not finished. The run exists (queued) before any of
                   its jobs do, so this catches the gap right after a push
                   when the check list is still empty.
-    expected      reviewer checks (REVIEWER_CHECKS) that ran on an earlier
-                  commit of this PR and so must report on the head too. Only
+    expected      reviewer checks (reviewer_checks(), less advisory_checks()) that
+                  ran on an earlier commit of this PR and so must report on
+                  the head too. Only
                   reviewer checks: other apps' checks can be conditional on
                   the paths a commit touches (Dependabot's config check).
     reviewed      an automated review covers the head: a reviewer bot's
@@ -575,6 +751,9 @@ def head_facts(n: dict, commits: list[dict],
     set given nothing is treated as mechanical.
     """
     mechanical = mechanical or set()
+    # Read all four reviewer lists now, so a malformed one is an error on
+    # every PR, not only on one whose data happens to reach it.
+    reviewer_bots(), advisory_bots(), reviewer_checks(), advisory_checks()
     tail = [c["commit"] for c in (n.get("tail") or {}).get("nodes", [])]
 
     def buckets(commit: dict) -> list[tuple[str, str]]:
@@ -635,7 +814,8 @@ def head_facts(n: dict, commits: list[dict],
     covered = {c.get("oid") for c in commits[i:]} if commits else set()
 
     def bot(x: dict) -> bool:
-        return ((x.get("author") or {}).get("login") or "").lower() in REVIEWER_BOTS
+        return _bot_name((x.get("author") or {}).get("login") or "") \
+            in reviewer_bots()
 
     reviews = n.get("reviews") or {}
     bot_reviews = [r for r in reviews.get("nodes", []) if bot(r)]
@@ -665,22 +845,44 @@ def head_facts(n: dict, commits: list[dict],
     # declining the whole PR (CodeRabbit on a bot's PR reports "Review
     # skipped: author ignored by configuration"), which is "no reviewer
     # here", not "the reviewer owes a review".
-    passed = any(is_reviewer_check(name) and b == "pass"
-                 for c in tail for name, b in buckets(c)) or any(
-        is_reviewer_check(name) and b == "pass" for name, b in head_checks)
-    active = bool(written or passed
+    # Advisory reviewers (advisory_bots() / advisory_checks()) never make a
+    # PR "active": their silence on a new head is not a review owed.
+    advisory = advisory_bots()
+
+    def owed_bot(x: dict) -> bool:
+        return _bot_name((x.get("author") or {}).get("login") or "") \
+            not in advisory
+    owed_written = [r for r in written if owed_bot(r)]
+    passed_names = [name for c in tail for name, b in buckets(c)
+                    if is_owed_check(name) and b == "pass"] + [
+        name for name, b in head_checks if is_owed_check(name) and b == "pass"]
+    passed = bool(passed_names)
+    # Who is owed the review, for the re-trigger hint.
+    reviewers = list(dict.fromkeys(
+        [_bot_name((r.get("author") or {}).get("login") or "")
+         for r in owed_written] + passed_names))
+    active = bool(owed_written or passed
                   # More reviews than were read: assume one was a reviewer's.
                   or reviews.get("totalCount", 0) > len(reviews.get("nodes", [])))
+    # An advisory review of the head (GrepTile) is evidence only where no
+    # owed reviewer has acted. Once one has, ITS review of the head is owed,
+    # and an advisory one never stands in for it.
+    if active and reviewed:
+        reviewed = any((r.get("commit") or {}).get("oid") in covered
+                       for r in owed_written) or any(
+            is_owed_check(name) and b == "pass" for name, b in head_checks) or any(
+            is_owed_check(name) and b == "pass"
+            for c in tail if c.get("oid") in covered for name, b in buckets(c))
 
     expected: list[str] = []
     if not (mechanical_head and reviewed):
         for c in tail[:-1]:
             for name, _ in buckets(c):
-                if is_reviewer_check(name) and name not in expected:
+                if is_owed_check(name) and name not in expected:
                     expected.append(name)
 
     return {"pushed": pushed, "expected": expected, "reviewed": reviewed,
-            "running": running, "active": active,
+            "running": running, "active": active, "reviewers": reviewers,
             "review_clock": _when(commits[i]["committedDate"])
             if mechanical_head else pushed,
             "code_oid": (commits[i].get("oid") or "") if commits else "",
@@ -761,6 +963,7 @@ def pr_from_node(repo: str, repo_node: dict,
         threads=threads,
         head_pushed=head["pushed"], review_clock=head["review_clock"],
         reviewed_head=head["reviewed"], reviewer_active=head["active"],
+        active_reviewers=list(head.get("reviewers") or []),
         expected_checks=head["expected"],
         running_workflows=head["running"], unverifiable=unverifiable,
         merge_commit=(n.get("mergeCommit") or {}).get("oid"),
@@ -846,7 +1049,71 @@ def is_sensitive(pr: PR) -> bool:
     if pr.files_total > len(pr.files):
         return True     # some paths were never seen: assume the worst
     return any(_matches(p.lower(), SENSITIVE) for p in pr.files
-               if not _matches(p, SHIPS_NOTHING))
+               if not _matches(p, SHIPS_NOTHING)
+               and not _matches(p.lower(), PROSE))
+
+
+def review_heads(pr: PR) -> list[str]:
+    """The commits a review record may name to cover the head: the last
+    commit with code, every proven lander commit after it (they add no code;
+    see head_facts), and the head itself."""
+    return list(dict.fromkeys(
+        o for o in (pr.code_oid, *pr.mech_oids, pr.head_oid) if o))
+
+
+def commits_behind(pr: PR, named: list[str]) -> tuple[int, str] | None:
+    """(how many of the PR's commits came after the newest one `named`, up to
+    the last commit with code; that commit), or None when none is in the PR."""
+    oids = [o.lower() for o in pr.commit_oids]
+    hits = [i for i, o in enumerate(oids) for t in named if o.startswith(t)]
+    if not hits:
+        return None
+    code = pr.code_oid.lower() if pr.code_oid else (oids[-1] if oids else "")
+    last = oids.index(code) if code in oids else len(oids) - 1
+    return max(0, last - max(hits)), oids[max(hits)]
+
+
+def council_note(pr: PR) -> str:
+    """One line on what the council's records in the PR body cover, or ''
+    when it has none. Information only: never a gate (see COUNCIL_LINE)."""
+    records = council_records(pr.body)
+    if not records:
+        return ""
+    heads = review_heads(pr)
+    members: dict[str, list[CouncilRecord]] = {}
+    for r in records:
+        members.setdefault(r.member.lower(), []).append(r)
+    on_head, rest = [], []
+    for recs in members.values():
+        if any(not r.owed and names_any(r.text, heads) for r in recs):
+            on_head.append(_plain(recs[0].member, 40))
+        else:
+            reviewed = [r for r in recs if not r.owed]
+            rest.append((reviewed or recs)[-1])
+    parts = [f"{', '.join(on_head)} reviewed this head"] if on_head else []
+    stale = False
+    for r in rest:
+        name = _plain(r.member, 40)    # the body's text, shortened to print
+        if r.owed:
+            parts.append(f"{name} {_plain(r.text, 120) or 'did not review'}")
+        elif not r.commits:
+            parts.append(f"{name} names no commit")
+        else:
+            found = commits_behind(pr, r.commits)
+            stale = True
+            if found is None:
+                parts.append(f"{name} reviewed {r.commits[-1][:9]}, "
+                             "not a commit of this PR")
+            else:
+                behind, oid = found
+                parts.append(f"{name} reviewed {oid[:9]}, {behind} "
+                             f"commit{'s' if behind != 1 else ''} before "
+                             "this head")
+    note = "council: " + "; ".join(parts)
+    if stale:
+        note += (" (re-run the council unless the commits since only fix "
+                 "review findings)")
+    return note
 
 
 @dataclass
@@ -854,6 +1121,7 @@ class Verdict:
     state: str
     reasons: list[str] = field(default_factory=list)
     stale: bool = False
+    notes: list[str] = field(default_factory=list)   # information, not gates
 
     @property
     def label(self) -> str:
@@ -867,8 +1135,8 @@ NEXT_STEP = {
     "FAILING": "fix the failing check, push, then land",
     "CONFLICT": "merge the base branch in, resolve, push, then land",
     "BLOCKED": "a branch rule blocks the merge; read `gh pr merge` output",
-    "REVIEW": "run the adversarial review, add a line to the PR body "
-              f"(`{EVIDENCE_FORMAT}`), land",
+    "REVIEW": "run the adversarial review on this head, add a line naming "
+              f"it to the PR body (`{EVIDENCE_FORMAT}`), land",
     "SUPERSEDED": "close it (sweep --apply does)",
     "AUTOFIX": "fold the fix into its source PR, or close it",
     "DRAFT": "finish it or close it",
@@ -896,7 +1164,11 @@ def classify(pr: PR, now: datetime, trusted: set[str],
         # asked by name; `sweep` does not.
         stale = state not in ("WAITING", "SUPERSEDED", "EXTERNAL", "ELSEWHERE") \
             and idle_days >= STALE_DAYS
-        return Verdict(state, list(reasons), stale)
+        # The council note quotes the PR body, so it is shown only for a PR
+        # the owner lands: anyone can edit an outsider's PR body.
+        notes = [] if state in ("EXTERNAL", "ELSEWHERE") else [
+            n for n in (council_note(pr),) if n]
+        return Verdict(state, list(reasons), stale, notes)
 
     # A bot's autofix draft never lands (it is folded into its source or
     # closed), so the author gate does not hide it from that cleanup.
@@ -966,7 +1238,8 @@ def classify(pr: PR, now: datetime, trusted: set[str],
             return verdict("WAITING", *(f"{n} has not started on this head"
                                         for n in missing))
         return verdict("FAILING", *(f"{n} ran on an earlier commit but never "
-                                    "started on this head" for n in missing))
+                                    f"started on this head: {retrigger_hint([n])}"
+                                    for n in missing))
     if pr.threads:
         return verdict("THREADS", f"{len(pr.threads)} unresolved review "
                        f"thread{'s' if len(pr.threads) != 1 else ''}")
@@ -974,13 +1247,25 @@ def classify(pr: PR, now: datetime, trusted: set[str],
         return verdict("WAITING", "GitHub is still computing mergeability")
     if pr.merge_state == "BLOCKED":
         return verdict("BLOCKED", "mergeStateStatus BLOCKED")
-    if is_sensitive(pr) and not adversarial_review_recorded(pr.body):
+    if is_sensitive(pr):
+        heads = review_heads(pr)
+        found, named = adversarial_review(pr.body, heads)
         what = (f"{pr.files_total - len(pr.files)} changed files could not be "
                 "read, so they count as sensitive"
                 if pr.files_total > len(pr.files)
                 else "auth/billing/migration paths")
-        return verdict("REVIEW", f"{what}, and the PR body has no "
-                       f"`{EVIDENCE_FORMAT}` line")
+        head = (heads[0] if heads else "")[:9]
+        if found == "absent":
+            return verdict("REVIEW", f"{what}, and the PR body has no "
+                           f"`{EVIDENCE_FORMAT}` line")
+        if found == "unbound":
+            return verdict("REVIEW", f"{what}, and the `Adversarial review:` "
+                           f"line names no commit: add the head it reviewed "
+                           f"({head}) if it did, else review this head")
+        if found == "earlier":
+            return verdict("REVIEW", f"{what}, and the `Adversarial review:` "
+                           f"line names {', '.join(n[:9] for n in named)}, not "
+                           f"this head ({head}): review the commits since")
     since_review = (now - pr.review_clock).total_seconds() / 60
     if not pr.reviewed_head:
         # Bot authors (Dependabot) skip only the wait for a reviewer that has
@@ -992,7 +1277,8 @@ def classify(pr: PR, now: datetime, trusted: set[str],
                 return verdict("WAITING", "no automated review of this head "
                                "yet (a reviewer acted on this PR earlier)")
             return verdict("FAILING", "a reviewer acted on this PR earlier but "
-                           "has not reviewed this head: re-trigger it")
+                           "has not reviewed this head: "
+                           + retrigger_hint(pr.active_reviewers))
         if not pr.reviewer_active and not pr.author_is_bot \
                 and since_review < REVIEW_GRACE_MIN:
             return verdict("WAITING", "no automated review of this head yet")
@@ -1606,6 +1892,8 @@ def cmd_land(ref: str, apply: bool = False, level: str | None = None,
         print("  notes:   " + ("from the PR body" if plan.notes
                                else "none in the PR body; drafted from commits"))
     print(f"  merge:   {method}, delete branch, tag after merge")
+    for note in v.notes:
+        print(f"  {note}")
     if repair:
         print(f"  CONFLICT with {pr.base}: --apply checks whether a version "
               "bump already on the branch is the cause, drops it, merges the "
@@ -1694,6 +1982,8 @@ RELEASE_COMMIT = re.compile(r"^chore\(release\): v(\d+\.\d+\.\d+[\w.+-]*)$")
 
 def refuse(pr: PR, v: Verdict) -> int:
     print(f"  {v.label}: {'; '.join(v.reasons) or 'not ready'}")
+    for note in v.notes:
+        print(f"  {note}")
     print(f"  next: {STALE_STEP if v.stale else NEXT_STEP.get(v.state, '')}")
     if v.state == "THREADS":
         print_threads(pr)
@@ -2073,6 +2363,8 @@ def print_survey(rows: list[tuple[PR, Verdict]]) -> None:
         idle = (now - pr.updated).days
         why = f"  [{'; '.join(v.reasons)}]" if v.reasons else ""
         print(f"  {pr.ref:<46} {idle:>3}d  {pr.title[:60]}{why}")
+        for note in v.notes:
+            print(f"      {note}")
     counts: dict[str, int] = {}
     for _, v in rows:
         counts[v.label] = counts.get(v.label, 0) + 1
@@ -2122,7 +2414,8 @@ def cmd_status(owner: list[str] | None = None, repo: str | None = None,
     rows = survey(_owners(owner), repo, trusted)
     if as_json:
         print(json.dumps([{"ref": pr.ref, "state": v.state, "stale": v.stale,
-                           "reasons": v.reasons, "title": pr.title,
+                           "reasons": v.reasons, "notes": v.notes,
+                           "title": pr.title,
                            "url": pr.url, "author": pr.author,
                            "author_is_bot": pr.author_is_bot,
                            "fork": pr.cross_repo, "base": pr.base,
