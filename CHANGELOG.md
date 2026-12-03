@@ -3,6 +3,15 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.20.0] - 2026-12-03
+
+- An `Adversarial review:` line counts only for the head commit it names; a push after the review sends the PR back to `REVIEW`.
+- `Council review:` lines are read head-bound and shown in `status` and `land` (and as `notes` in `--json`), as information only.
+- Reviewer bots and checks can be set per machine in `land-pr.json` (`reviewer_bots`, `reviewer_checks`, `advisory_bots`, `advisory_checks`).
+- The re-trigger hint for a missing CodeRabbit review names `@coderabbitai full review`.
+
+AI-Model: claude-opus-5-5
+
 ## [0.19.0] - 2026-12-02
 
 - `council review` takes `--members name@effort`, `--effort`, and `--member [name=]cli:model[@effort]` to choose models and efforts per run without editing `council.toml`.
