@@ -392,6 +392,22 @@ def test_greptile_is_advisory_never_owed_a_review_of_a_new_head():
     on_head = _pr(_node(commits, reviews=[("greptile-apps", "b2")],
                         rollup=["ci"], tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci"])]))
     assert on_head.reviewed_head is True
+    # ...but never a stand-in for a reviewer that is owed (CodeRabbit on #34):
+    # CodeRabbit reviewed a1, GrepTile reviewed b2, nothing from CodeRabbit on b2.
+    standin = _pr(_node(commits, reviews=[("coderabbitai", "a1"),
+                                          ("greptile-apps", "b2")],
+                        rollup=["ci"],
+                        tail=[("a1", t0, ["ci", "Greptile Review"]),
+                              ("b2", t1, ["ci"])]))
+    assert standin.reviewer_active is True and standin.reviewed_head is False
+    assert pt.classify(standin, NOW, ME).state == "FAILING"
+    # The same with CodeRabbit's check passing on b2: reviewed.
+    both = _pr(_node(commits, reviews=[("coderabbitai", "a1"),
+                                       ("greptile-apps", "b2")],
+                     rollup=["ci", "CodeRabbit"],
+                     tail=[("a1", t0, ["ci"]), ("b2", t1, ["ci", "CodeRabbit"])]))
+    assert both.reviewed_head is True
+    assert pt.classify(both, NOW, ME).state == "READY"
 
 def test_a_paused_reviewer_has_not_reviewed_the_head():
     # .claude_code#13, 2026-11-11: CodeRabbit auto-paused ("Latest commit, not

@@ -194,7 +194,9 @@ pre-PR reviews only the `Adversarial review:` line on a sensitive PR is a
 gate.
 
 `ADVISORY_BOTS` and `ADVISORY_CHECKS` (GrepTile) name the reviewers that are
-**advisory**: a review of the head by one still counts, and its findings are
+**advisory**: a review of the head by one still counts where no other
+reviewer has acted on the PR (once CodeRabbit has, its own review of the head
+is owed and GrepTile's never stands in for it), and its findings are
 threads that block like any other, but it is never owed a review of a new
 head. GrepTile's free plan reviews a PR once when it opens, never re-reviews
 a push, and has no credits until the 1st of the month (Leland, 2026-12-02),

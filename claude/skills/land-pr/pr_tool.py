@@ -864,6 +864,15 @@ def head_facts(n: dict, commits: list[dict],
     active = bool(owed_written or passed
                   # More reviews than were read: assume one was a reviewer's.
                   or reviews.get("totalCount", 0) > len(reviews.get("nodes", [])))
+    # An advisory review of the head (GrepTile) is evidence only where no
+    # owed reviewer has acted. Once one has, ITS review of the head is owed,
+    # and an advisory one never stands in for it.
+    if active and reviewed:
+        reviewed = any((r.get("commit") or {}).get("oid") in covered
+                       for r in owed_written) or any(
+            is_owed_check(name) and b == "pass" for name, b in head_checks) or any(
+            is_owed_check(name) and b == "pass"
+            for c in tail if c.get("oid") in covered for name, b in buckets(c))
 
     expected: list[str] = []
     if not (mechanical_head and reviewed):
