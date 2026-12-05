@@ -449,3 +449,13 @@ def test_redact_url_stops_at_query_and_fragment(nr):
                 "https://evil.example#frag@example.net/x.git",
                 "https://github.com/a/b.git"):
         assert nr.redact_url(url) == url
+
+
+def test_origin_url_follows_gh_git_protocol(monkeypatch, nr):
+    monkeypatch.setattr(nr, "gh", lambda *a, **k: (0, "ssh\n"))
+    assert nr.origin_url("acme/solo") == "git@github.com:acme/solo.git"
+    assert nr.origin_is(nr.origin_url("acme/solo"), "acme/solo")
+    monkeypatch.setattr(nr, "gh", lambda *a, **k: (0, "https\n"))
+    assert nr.origin_url("acme/solo") == "https://github.com/acme/solo.git"
+    monkeypatch.setattr(nr, "gh", lambda *a, **k: (1, "unknown key"))
+    assert nr.origin_url("acme/solo") == "https://github.com/acme/solo.git"

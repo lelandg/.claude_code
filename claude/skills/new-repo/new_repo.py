@@ -308,12 +308,21 @@ def create_from_pin(repo: str, vis: str, dest: Path, pinned: str):
     c, t = run(["gh", "repo", "create", repo, f"--{vis}"])
     if c != 0:
         sys.exit(f"gh repo create failed:\n{t}")
-    run(g + ["remote", "add", "origin", f"https://github.com/{repo}.git"])
+    run(g + ["remote", "add", "origin", origin_url(repo)])
     require_push_urls(dest, repo)
     c, t = run(g + ["push", "-q", "-u", "origin", "main"])
     if c != 0:
         sys.exit(f"git push failed ({repo} exists and is empty; {dest} holds the content):\n{t}")
     print("created and pushed.")
+
+
+def origin_url(repo: str) -> str:
+    """The origin URL in the protocol gh is set to use (ssh or https), as `gh repo
+    create --clone` would pick it, so a push uses the credential the user has."""
+    c, proto = gh("config", "get", "git_protocol", "-h", "github.com")
+    if c == 0 and proto.strip() == "ssh":
+        return f"git@github.com:{repo}.git"
+    return f"https://github.com/{repo}.git"
 
 
 def require_push_urls(path: Path, repo: str):
