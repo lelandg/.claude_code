@@ -61,7 +61,7 @@ def default_owner() -> str:
     return login.strip()
 
 
-def run(cmd, cwd=None, stdin=None):
+def run(cmd, cwd=None, stdin=None, env=None):
     """Run a command; never raises on a non-zero exit.
 
     Returns (code, text): stdout alone on success, so a warning on stderr can never be
@@ -70,7 +70,7 @@ def run(cmd, cwd=None, stdin=None):
     if cwd is not None and not Path(cwd).is_dir():
         return 1, f"folder not found: {cwd}"
     try:
-        r = subprocess.run(cmd, cwd=cwd, input=stdin, capture_output=True, text=True,
+        r = subprocess.run(cmd, cwd=cwd, input=stdin, capture_output=True, text=True, env=env,
                            encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return 127, f"{cmd[0]}: not found"
@@ -448,8 +448,11 @@ def scan_refs(path: Path, refs):
     # A non-empty --log-opts replaces gitleaks' own defaults, so ask for merge patches and
     # text patches explicitly (same options as the security workflow): otherwise a secret
     # added while resolving a merge, or in a `-diff` path, is never scanned.
+    # GIT_NO_REPLACE_OBJECTS: with `git replace` refs, git log would show the replacement
+    # while the push sends the original commits, so the scan must read the originals.
     c, t = run([exe, "git", "--no-banner", "--redact", "--exit-code", "3",
-                "--log-opts=" + " ".join(shas) + " --diff-merges=first-parent --text", str(path)])
+                "--log-opts=" + " ".join(shas) + " --diff-merges=first-parent --text", str(path)],
+               env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
     if c == 3:
         sys.exit("refused: gitleaks found secrets in the history (values redacted):\n" + t[-3000:] +
                  "\nNothing was pushed. Rotation and any history rewrite are the user's call.")

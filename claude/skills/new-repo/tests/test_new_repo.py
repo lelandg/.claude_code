@@ -485,3 +485,32 @@ def test_origin_url_follows_gh_git_protocol(monkeypatch, nr):
     assert nr.origin_url("acme/solo") == "https://github.com/acme/solo.git"
     monkeypatch.setattr(nr, "gh", lambda *a, **k: (1, "unknown key"))
     assert nr.origin_url("acme/solo") == "https://github.com/acme/solo.git"
+
+def test_scan_reads_original_objects_not_replacements(monkeypatch, tmp_path, nr):
+    """With a `git replace` ref, git log shows the replacement but a push sends the
+    original, so gitleaks must run with replacement lookup off."""
+    repo = _repo_with_commit(tmp_path)
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    tree = subprocess.run(["git", "-C", str(repo), "write-tree"],
+                          capture_output=True, text=True).stdout.strip()
+    other = subprocess.run(["git", "-C", str(repo), *ID, "commit-tree", tree, "-m", "decoy"],
+                           capture_output=True, text=True).stdout.strip()
+    _git("-C", str(repo), "replace", head, other)
+    seen = {}
+
+    def run(cmd, **kw):
+        if cmd[0] == "gitleaks":
+            seen["env"] = kw.get("env") or {}
+            env = {**seen["env"]}
+            log = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%s", head],
+                                 capture_output=True, text=True, env=env).stdout.strip()
+            seen["subject"] = log
+            return 0, ""
+        return (0, "")
+
+    monkeypatch.setattr(nr, "run", run)
+    monkeypatch.setattr(nr, "find_gitleaks", lambda: "gitleaks")
+    nr.scan_refs(repo, [(head, "refs/heads/main")])
+    assert seen["env"].get("GIT_NO_REPLACE_OBJECTS") == "1"
+    assert seen["subject"] != "decoy"
