@@ -137,7 +137,6 @@ The installed agents provide specialized capabilities:
 
 | Agent | Model | Purpose |
 |-------|-------|---------|
-| code-reviewer | Opus | Code review with verification |
 | software-engineer | Opus | Full implementation capability |
 | performance-optimizer | Opus | Performance analysis |
 | documentation-specialist | Sonnet | Documentation creation |
@@ -173,7 +172,7 @@ After setup, verify everything works:
 
 1. **Restart Claude Code** - Required to load new config
 2. **Check status line** - Should show `user@host:/path [Model]`
-3. **Test an agent** - Ask "review this code" to trigger code-reviewer
+3. **Test a review** - Run `/code-review` on a small diff
 4. **Test MCP** - Ask about a GitHub repo to verify GitHub MCP works
 5. **Check plugins** - Run `/help` to see available skills
 

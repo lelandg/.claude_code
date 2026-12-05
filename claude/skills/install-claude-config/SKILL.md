@@ -104,7 +104,7 @@ Status    | File                              | Notes
 NEW       | agents/test-generator.md          | Not in ~/.claude/
 CHANGED   | CLAUDE.md                         | 12 lines differ
 CHANGED   | settings.json                     | Plugins, permissions differ
-IDENTICAL | agents/code-reviewer.md           | No changes
+IDENTICAL | instructions/credentials.md       | No changes
 ```
 
 ### 4. Per-File Decision

@@ -133,6 +133,10 @@ and they differ by vendor:
   Others re-review every push, but only while the settings that control that
   are right: watch for one that pauses automatic review after N reviewed
   commits, because it goes quiet *later*, on a long PR, with a green check.
+  A reviewer that reviews only once when the PR opens (or runs out of plan
+  credits) is **advisory**: list it in the lander's `advisory_bots` /
+  `advisory_checks`, so it is never waited for on a later head, while its
+  findings still block as unresolved threads.
 - **Does its check passing mean "no findings"?** Usually not — it means the
   review ran. Findings arrive as inline comments while the summary body stays
   empty, so the check is green and the conversation tab looks clear with a

@@ -66,6 +66,18 @@ read-only until `--apply`.
    works it through rule 7, and keeps a ledger of what it did. A session
    that can't finish its PR still names its state; the routine picks it up
    from there.
+9. **A secret-scanner false positive is yours to mark** (for example the
+   `GitGuardian Security Checks` app). When it fails, read what it matched.
+   If you are sure it is not a real secret (a published test vector, a
+   fixture or example value that works nowhere, a placeholder, a value the
+   test run generates, a hash or ID that only looks like a key), mark it as a
+   false positive with the scanner's own action on the check run's page on
+   GitHub, in the browser where the user is signed in. GitGuardian's check
+   then reads "You tagged this GitGuardian alert as a false positive" and
+   concludes `skipped`. Say in the PR what it matched and why it is not a
+   secret, then land. If you are not sure, ask the user and leave it failing.
+   A real secret is never marked: take it out, tell the user to rotate it
+   (Security in AGENTS.md, `credentials.md`), and the PR waits.
 
 GitHub's native auto-merge stays off: review findings arrive as comments, not
 checks, and the bump must be the last commit, so it would merge ahead of both.

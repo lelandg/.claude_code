@@ -182,7 +182,9 @@ PR — unpushed commits kept local on purpose, WIP edits, untracked scratch file
    public.** A repo with no remote is a defect: `gitleaks git` its history,
    create it `--private`, push, say so.
 
-   Full text of rules 5 and 6: `~/.claude/instructions/git-workflow.md`.
+   Rules 5 and 6 have one tool: `python3 ~/.claude/skills/new-repo/new_repo.py
+   create|adopt|check` (skill `new-repo`), read-only until `--apply`. Full
+   text: `~/.claude/instructions/git-workflow.md`.
 
 ### Shipping autonomy
 

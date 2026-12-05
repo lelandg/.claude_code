@@ -96,3 +96,8 @@ Moved from `~/.config/agents/AGENTS.md` on 2026-11-24 so that file stays under a
    history, create the GitHub repo with `--private`, push, and say so. Make a
    repo public only when the user asks for that repo by name. (Origin: a week
    of working state held in a local-only repo.)
+
+   Rules 5 and 6 have one tool:
+   `python3 ~/.claude/skills/new-repo/new_repo.py create|adopt|check` (skill
+   `new-repo`), read-only until `--apply`. Use it instead of a hand-run
+   `gh repo create`.
