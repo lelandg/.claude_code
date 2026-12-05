@@ -85,11 +85,11 @@ read-only until `--apply`.
    and why it is not a secret, then land. If you are not sure of any match,
    ask the user and leave it failing. A real secret is never marked. First tell the user to rotate it
    (Security in AGENTS.md, `credentials.md`); then set the PR to draft
-   (`gh pr ready <n> --undo`: neither `land` nor `sweep` merges a draft).
+   (`gh pr ready <n> -R <owner/repo> --undo`: neither `land` nor `sweep` merges a draft).
    The secret stays in the PR's earlier commits, and the scan checks every
    commit of the PR, so a later commit that removes it never clears the
    check. The PR cannot land until the scan passes on its whole history:
-   close it and open a new PR from a fresh branch off the base, with the change made again without the secret, opened as a draft that
+   ask the user to approve closing it (rule 6), then open a new PR from a fresh branch off the base, with the change made again without the secret, opened as a draft that
    becomes ready only once the user confirms the rotation (rewriting the old branch is a
    force-push, which is the user's call). Never a `gitleaks:allow`, a
    suppression file in the PR, or a false-positive mark for a real secret.
