@@ -2,7 +2,8 @@
 
 ## Work Procedures
 - When I ask you to update the code map (or CodeMap), check the last date it was modified, then use git history to look for changes and update appropriate sections.
-- When I ask you to review any code, use the built-in `/code-review` skill.
+- When I ask you to review any code, use the built-in `/code-review` skill. It
+  reviews a git diff; for files outside a git repository, review them directly.
 - When I ask to update the code map, use the code map agent
 - Use agent when one is available for a task.
 

@@ -31,7 +31,10 @@ says how, and what to do when no council member can run.
    (`~/.claude/instructions/landing-and-versioning.md`). The
    request authorizes the automation to review the PR; no further confirmation is needed before opening it.
 2. After opening the PR, wait for each automated reviewer the repo names. A
-   review normally arrives in 2-5 minutes. Autofix is conditional and can create a separate
+   review normally arrives in 2-5 minutes. An **advisory** reviewer (below)
+   that has posted nothing after 10 minutes is not waited for: say in the PR
+   body that it did not review this PR and go on. A reviewer that re-reviews
+   pushes and has not reviewed is reported as pending (step 8). Autofix is conditional and can create a separate
    draft PR without adding a comment or changing the original PR head.
 3. To find review and autofix results, inspect all of these locations:
    - PR issue comments, submitted reviews, and inline review comments.
@@ -71,7 +74,8 @@ says how, and what to do when no council member can run.
 8. Verify fixes before reporting completion. For ineligible findings or failed
    autofix, address verified findings directly. Do not assume every review
    triggers autofix. Push tested manual corrections within the authorized scope
-   and wait for the updated review. Report missing review or unresolved
+   and wait for the updated review from each reviewer that re-reviews pushes
+   (an advisory one owes none on a later head). Report missing review or unresolved
    automation status as pending. Commit/push/PR per "Shipping autonomy" in
    `~/.config/agents/AGENTS.md`, then land the PR with
    `python3 ~/.claude/skills/land-pr/pr_tool.py land <owner/repo#N> --apply`.
@@ -133,10 +137,14 @@ and they differ by vendor:
   Others re-review every push, but only while the settings that control that
   are right: watch for one that pauses automatic review after N reviewed
   commits, because it goes quiet *later*, on a long PR, with a green check.
-  A reviewer that reviews only once when the PR opens (or runs out of plan
-  credits) is **advisory**: list it in the lander's `advisory_bots` /
-  `advisory_checks`, so it is never waited for on a later head, while its
-  findings still block as unresolved threads.
+  A reviewer that reviews only once when the PR opens is **advisory**: list
+  it in the lander's `advisory_bots` / `advisory_checks`, so it is never
+  waited for on a later head, while its findings still block as unresolved
+  threads. Setting either list replaces the lander's defaults (`greptile-apps`,
+  `greptile*`), so keep those entries and add yours. A reviewer that
+  re-reviews pushes but is out of plan credits is advisory **only until its
+  credits return**: add it with a dated note saying when they renew, and take
+  it out again on that date, or it stops gating every later PR.
 - **Does its check passing mean "no findings"?** Usually not — it means the
   review ran. Findings arrive as inline comments while the summary body stays
   empty, so the check is green and the conversation tab looks clear with a
@@ -144,8 +152,9 @@ and they differ by vendor:
   was rate-limited or skipped rather than performed, so read the check run's
   output title, not just its conclusion.
 
-The gate is therefore the check reporting **on the head you are merging** *and*
-the inline comments read — never the check alone. Know, too, whether these
+The gate is therefore the check reporting **on the head you are merging** (for
+a reviewer that re-reviews pushes; an advisory one is exempt) *and* the inline
+comments read — never the check alone. Know, too, whether these
 reviewers are required status checks at all: if the ruleset does not require
 them, waiting on them is your rule rather than enforcement, which is exactly
 why it has to be written down.

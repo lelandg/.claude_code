@@ -29,8 +29,9 @@ every runbook faster for anyone.) Two rules follow:
   option's detail or a note's sentence.
 - **Combine commands whenever you can.** Commands that run one after another
   in the same shell go in **one** step, chained with `&&` where a failure must
-  stop the rest (PowerShell 7 supports `&&` too) and with `;` where each must
-  run anyway (independent checks). Write the group so it is safe to run again
+  stop the rest and with `;` where each must run anyway (independent checks).
+  In a `powershell` step `&&` needs PowerShell 7 (`pwsh`); Windows PowerShell
+  5.1 rejects it, so where the user may run 5.1 write `a; if ($?) { b }`. Write the group so it is safe to run again
   from the top (idempotent flags such as `--overwrite`, `-Force`,
   `mkdir -p`); a command that must never run twice gets a step of its own.
   Start a new step only where the shell changes, where a command asks
@@ -48,7 +49,8 @@ expected output, `verify` = how an agent confirms it, `rollback` = the undo.
 Reference runbooks (how-to docs) stay in their repos and may be linked from
 `--source`. The user ticks items off; the processor verifies and removes them.
 
-**Anything the user must look at in a console is a full clickable URL**, in
+**Anything the user must look at in a console is a full URL**, one they can
+copy and open as it stands, in
 the step, the `verify` text and every agent note. Never a bare
 `s3://bucket/prefix` or "S3 logs/2026/11/": write
 `https://us-east-1.console.aws.amazon.com/s3/buckets/<bucket>?region=us-east-1&prefix=<prefix>`

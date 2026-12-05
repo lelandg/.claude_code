@@ -5,9 +5,10 @@ Verbs (read-only until --apply):
   create OWNER/NAME [--kind app|site] [--dir PATH] [--public] [--apply]
       New repo from the secure template (NEW_REPO_TEMPLATE), private by default,
       cloned locally, with the settings a template cannot carry.
-  adopt PATH [--name OWNER/NAME] [--public] [--apply]
+  adopt PATH [--name OWNER/NAME] [--public] [--resume] [--apply]
       Put an existing local-only repository on GitHub: full-history gitleaks
-      scan first, then create the private repo and push every branch and tag.
+      scan first, then create the private repo and push exactly the scanned
+      branches and tags. --resume finishes one whose push failed.
   check OWNER/NAME
       Read-only audit of the settings (agent-guide section 11, S1 to S3).
 
@@ -120,34 +121,56 @@ def ruleset_body() -> str:
 
 
 def apply_settings(repo: str, with_ruleset: bool):
-    """Settings a template does not copy. Each line reports ok / NOT SET with the reason."""
-    out = []
+    """Settings a template does not copy.
 
-    def step(label, code, text, soft=""):
+    Returns (lines, failed): each line reports ok / NOT SET with the reason, and
+    failed is True when a required setting (Dependabot alerts and security updates,
+    and the ruleset when asked for) was not set. Private vulnerability reporting and
+    the label are optional: their NOT SET lines do not fail the run.
+    """
+    out = []
+    failed = False
+
+    def step(label, code, text, soft="", required=True):
+        nonlocal failed
         if code == 0:
             out.append(f"  ok       {label}")
         else:
             last = text.splitlines()[-1][:160] if text else ""
             out.append(f"  NOT SET  {label}: {soft or last}")
+            failed = failed or required
 
     c, t = gh("api", "-X", "PUT", f"repos/{repo}/vulnerability-alerts")
     step("Dependabot alerts", c, t)
     c, t = gh("api", "-X", "PUT", f"repos/{repo}/automated-security-fixes")
     step("Dependabot security updates", c, t)
     c, t = gh("api", "-X", "PUT", f"repos/{repo}/private-vulnerability-reporting")
-    step("private vulnerability reporting", c, t,
+    step("private vulnerability reporting", c, t, required=False,
          soft="GitHub offers it on public repositories only" if "404" in t else "")
     c, t = gh("label", "create", "no-ai-review", "-R", repo, "-c", "ededed", "--force",
               "-d", "Skip all automated AI code review on this PR")
-    step("label no-ai-review", c, t)
+    step("label no-ai-review", c, t, required=False)
     if with_ruleset:
-        c, t = gh("api", f"repos/{repo}/rulesets", "--jq", "length")
-        if c == 0 and t.strip() not in ("", "0"):
-            out.append("  kept     ruleset: one already exists, not adding a second")
+        # Skip only when the rules that apply to the default branch already require a
+        # PR and every check: an inherited ruleset may cover tags or another branch.
+        c, branch = gh("api", f"repos/{repo}", "--jq", ".default_branch")
+        c2, rules = gh("api", f"repos/{repo}/rules/branches/{branch.strip()}") if c == 0 else (1, "")
+        if c2 == 0 and ruleset_covers(rules)[0]:
+            out.append("  kept     ruleset: the default branch already requires a PR and the checks")
         else:
             c, t = gh("api", "-X", "POST", f"repos/{repo}/rulesets", "--input", "-", stdin=ruleset_body())
-            step("branch ruleset (PR + 7 checks, admin bypass)", c, t)
-    return out
+            step(f"branch ruleset (PR + {len(CHECKS)} checks, admin bypass)", c, t)
+    return out, failed
+
+
+def report_settings(repo: str, with_ruleset: bool):
+    """Apply and print the settings; exit 1 when a required one was not set."""
+    lines, failed = apply_settings(repo, with_ruleset)
+    for ln in lines:
+        print(ln)
+    if failed:
+        sys.exit(f"\nrefused to call {repo} done: a required setting is NOT SET (above). "
+                 "Report it; the repository itself exists.")
 
 
 def ruleset_covers(rules_json: str):
@@ -238,10 +261,19 @@ def cmd_create(a):
     if c != 0:
         sys.exit(f"gh repo create failed:\n{t}")
     print("created and cloned.")
-    for ln in apply_settings(repo, with_ruleset=True):
-        print(ln)
+    if pinned:
+        # `gh repo create --template` copies the template's HEAD at that moment, which can
+        # differ from the commit checked above. Compare the content (tree) actually received.
+        c, want = gh("api", f"repos/{TEMPLATE}/git/commits/{pinned}", "--jq", ".tree.sha")
+        c2, got = run(["git", "-C", str(dest), "rev-parse", "HEAD^{tree}"])
+        if c != 0 or c2 != 0 or want.strip() != got.strip():
+            sys.exit(f"refused: {repo} was created, but its content is not the pinned template "
+                     f"commit {pinned[:12]} (the template moved during creation). Do not use it: "
+                     f"ask the user to delete {repo} and the clone at {dest}, then run create again.")
+        print(f"  content  matches pinned template {pinned[:12]}")
     c, t = run(["git", "-C", str(dest), "config", "--get", "core.hooksPath"])
     print(f"  hook     core.hooksPath = {t or '(unset: the secret hook will NOT run here; run Scripts/githooks/install.sh)'}")
+    report_settings(repo, with_ruleset=True)
     print(f"\nNext (SKILL.md, 'After create'): branch in {dest}, do the setup PR, then the project's code as a PR.")
 
 
@@ -262,50 +294,72 @@ def cmd_adopt(a):
         sys.exit(f"refused: {path} is not a git repository")
     if Path(top).resolve() != path:
         sys.exit(f"refused: {path} is inside the repository at {top}. Adopt that folder instead.")
-    c, remotes = run(["git", "-C", str(path), "remote"])
-    if remotes.strip():
-        sys.exit(f"refused: {path} already has a remote ({', '.join(remotes.split())}). Nothing to adopt.")
     repo = full_name(a.name or path.name)  # the folder's own name unless told otherwise
     vis = "public" if a.public else "private"
-    if exists(repo):
+    c, remotes = run(["git", "-C", str(path), "remote"])
+    if a.resume:
+        # Finish an adopt whose push failed: origin exists and must be this repo.
+        c, url = run(["git", "-C", str(path), "remote", "get-url", "origin"])
+        if c != 0 or not re.search(rf"[:/]{re.escape(repo)}(\.git)?/?$", url.strip()):
+            sys.exit(f"refused: --resume needs origin to be {repo}; it is {url.strip() or 'missing'}.")
+    elif remotes.strip():
+        sys.exit(f"refused: {path} already has a remote ({', '.join(remotes.split())}). "
+                 "If an earlier adopt failed while pushing, run it again with --resume.")
+    elif exists(repo):
         sys.exit(f"refused: {repo} already exists on GitHub. Pass --name OWNER/NAME for a different one.")
-    c, n = run(["git", "-C", str(path), "rev-list", "--all", "--count"])
-    print(f"adopt {path} as {repo} ({vis}): {n} commits, all branches and tags")
+    refs = snapshot_refs(path)
+    if not refs:
+        sys.exit(f"refused: {path} has no branches or tags to push.")
+    print(f"adopt {path} as {repo} ({vis}): {len(refs)} branches and tags"
+          + (" (resume)" if a.resume else ""))
+    scan_refs(path, refs)
+    if not a.apply:
+        print("dry run. Add --apply to " + ("push" if a.resume else "create the repo and push") + ".")
+        sys.exit(10)
+    if not a.resume:
+        c, t = run(["gh", "repo", "create", repo, f"--{vis}", "--source", str(path), "--remote", "origin"])
+        if c != 0:
+            sys.exit(f"gh repo create failed:\n{t}")
+    # Push exactly the objects that were scanned, never refs re-resolved after the scan.
+    c, t = run(["git", "-C", str(path), "push", "origin", *[f"{sha}:{ref}" for sha, ref in refs]])
+    if c != 0:
+        sys.exit(f"git push failed (the GitHub repo {repo} exists):\n{t}\n\n"
+                 f"Once the cause is fixed, finish with the same command plus --resume; it scans "
+                 f"again, pushes, and applies the settings.")
+    c, branch = run(["git", "-C", str(path), "rev-parse", "--abbrev-ref", "HEAD"])
+    run(["git", "-C", str(path), "branch", "--set-upstream-to", f"origin/{branch}"])
+    print("pushed.")
+    report_settings(repo, with_ruleset=False)
+    print("\nNo ruleset yet: its required checks do not exist in this repo. Adopt the template's files")
+    print("with agent-guide section 4 as a PR, then run 'check'.")
+
+
+def snapshot_refs(path: Path):
+    """[(object id, ref name)] for every local branch and tag, read once."""
+    c, t = run(["git", "-C", str(path), "for-each-ref", "--format=%(objectname) %(refname)",
+                "refs/heads", "refs/tags"])
+    if c != 0:
+        sys.exit(f"refused: cannot list the refs of {path}:\n{t}")
+    return [tuple(ln.split(" ", 1)) for ln in t.splitlines() if ln.strip()]
+
+
+def scan_refs(path: Path, refs):
+    """gitleaks over the history reachable from exactly these objects; exit unless clean."""
     exe = find_gitleaks()
     if not exe:
         sys.exit("refused: gitleaks not found on PATH or in ~/.local/bin. No scan, no push.")
+    shas = sorted({sha for sha, _ in refs})
     # A non-empty --log-opts replaces gitleaks' own defaults, so ask for merge patches and
     # text patches explicitly (same options as the security workflow): otherwise a secret
     # added while resolving a merge, or in a `-diff` path, is never scanned.
     c, t = run([exe, "git", "--no-banner", "--redact", "--exit-code", "3",
-                "--log-opts=--all --diff-merges=first-parent --text", str(path)])
+                "--log-opts=" + " ".join(shas) + " --diff-merges=first-parent --text", str(path)])
     if c == 3:
         sys.exit("refused: gitleaks found secrets in the history (values redacted):\n" + t[-3000:] +
                  "\nNothing was pushed. Rotation and any history rewrite are the user's call.")
     if c != 0:
         sys.exit(f"refused: the gitleaks scan errored (exit {c}), so it proves nothing:\n{t[-1500:]}")
-    print("  gitleaks: full history clean")
-    if not a.apply:
-        print("dry run. Add --apply to create the repo and push.")
-        sys.exit(10)
-    c, t = run(["gh", "repo", "create", repo, f"--{vis}", "--source", str(path), "--remote", "origin"])
-    if c != 0:
-        sys.exit(f"gh repo create failed:\n{t}")
-    for what in ("--all", "--tags"):
-        c, t = run(["git", "-C", str(path), "push", "origin", what])
-        if c != 0:
-            # 'adopt' refuses a repo with a remote, so it cannot be re-run: say how to finish.
-            sys.exit(f"git push {what} failed (the GitHub repo {repo} exists and is {vis}):\n{t}\n\n"
-                     f"The history was scanned clean. To finish, once the cause is fixed:\n"
-                     f"  git -C \"{path}\" push origin --all && git -C \"{path}\" push origin --tags\n"
-                     f"then run 'check {repo}'.")
-    c, branch = run(["git", "-C", str(path), "rev-parse", "--abbrev-ref", "HEAD"])
-    run(["git", "-C", str(path), "branch", "--set-upstream-to", f"origin/{branch}"])
-    print("pushed.")
-    for ln in apply_settings(repo, with_ruleset=False):
-        print(ln)
-    print("\nNo ruleset yet: its required checks do not exist in this repo. Adopt the template's files")
-    print("with agent-guide section 4 as a PR, then run 'check'.")
+    print("  gitleaks: full history of these refs is clean")
 
 
 def main():
@@ -322,6 +376,8 @@ def main():
     d.add_argument("path")
     d.add_argument("--name")
     d.add_argument("--public", action="store_true")
+    d.add_argument("--resume", action="store_true",
+                   help="finish an adopt whose push failed (origin already set)")
     d.add_argument("--apply", action="store_true")
     d.set_defaults(fn=cmd_adopt)
     k = sub.add_parser("check")

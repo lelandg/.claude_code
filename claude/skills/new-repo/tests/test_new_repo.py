@@ -162,23 +162,153 @@ def test_create_accepts_pinned_template(monkeypatch, tmp_path, nr):
     assert e.value.code == 10  # dry run reached
 
 
-def test_adopt_scan_includes_merges_and_text(monkeypatch, tmp_path, nr):
-    repo = tmp_path / "solo"
+def _repo_with_commit(tmp_path, name="solo"):
+    repo = tmp_path / name
     repo.mkdir()
-    _git("init", "-q", str(repo))
+    _git("init", "-q", "-b", "main", str(repo))
+    (repo / "a.txt").write_text("x")
+    _git("-C", str(repo), "add", "a.txt")
+    _git("-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+         "commit", "-q", "-m", "init")
+    _git("-C", str(repo), "tag", "v1")
+    return repo
+
+
+def _adopt_args(repo, **kw):
+    base = dict(path=str(repo), name="acme/solo", public=False, resume=False, apply=False)
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+def _record_run(monkeypatch, nr, results=None):
     calls = []
     real_run = nr.run
 
     def run(cmd, **kw):
-        if cmd[0] == "gitleaks":
+        if cmd[0] in ("gitleaks", "gh") or (cmd[0] == "git" and "push" in cmd):
             calls.append(cmd)
-            return 0, ""
+            return (results or {}).get(cmd[0], (0, ""))
         return real_run(cmd, **kw)
 
     monkeypatch.setattr(nr, "run", run)
     monkeypatch.setattr(nr, "find_gitleaks", lambda: "gitleaks")
     monkeypatch.setattr(nr, "exists", lambda r: False)
-    args = argparse.Namespace(path=str(repo), name="acme/solo", public=False, apply=False)
-    with pytest.raises(SystemExit):
-        nr.cmd_adopt(args)
-    assert calls and "--log-opts=--all --diff-merges=first-parent --text" in calls[0]
+    return calls
+
+
+def test_adopt_scans_exactly_the_snapshot_refs(monkeypatch, tmp_path, nr):
+    repo = _repo_with_commit(tmp_path)
+    calls = _record_run(monkeypatch, nr)
+    with pytest.raises(SystemExit) as e:
+        nr.cmd_adopt(_adopt_args(repo))
+    assert e.value.code == 10
+    opts = [a for a in calls[0] if a.startswith("--log-opts=")][0]
+    shas = {sha for sha, _ in nr.snapshot_refs(repo)}
+    assert "--diff-merges=first-parent --text" in opts and "--all" not in opts
+    assert shas and all(s in opts for s in shas)
+
+
+def test_adopt_pushes_scanned_objects_by_refspec(monkeypatch, tmp_path, nr):
+    repo = _repo_with_commit(tmp_path)
+    calls = _record_run(monkeypatch, nr)
+    monkeypatch.setattr(nr, "report_settings", lambda *a, **k: None)
+    nr.cmd_adopt(_adopt_args(repo, apply=True))
+    push = [c for c in calls if c[0] == "git"][0]
+    refs = nr.snapshot_refs(repo)
+    assert {f"{sha}:{ref}" for sha, ref in refs} <= set(push)
+    assert "--all" not in push and "--tags" not in push
+
+
+def test_adopt_with_remote_points_at_resume(nr, tmp_path):
+    repo = _repo_with_commit(tmp_path)
+    _git("-C", str(repo), "remote", "add", "origin", "https://github.com/acme/solo.git")
+    with pytest.raises(SystemExit, match="--resume"):
+        nr.cmd_adopt(_adopt_args(repo))
+
+
+def test_resume_refuses_another_origin(nr, tmp_path):
+    repo = _repo_with_commit(tmp_path)
+    _git("-C", str(repo), "remote", "add", "origin", "https://github.com/evil/solo.git")
+    with pytest.raises(SystemExit, match="needs origin to be acme/solo"):
+        nr.cmd_adopt(_adopt_args(repo, resume=True))
+
+
+def test_resume_pushes_without_creating(monkeypatch, tmp_path, nr):
+    repo = _repo_with_commit(tmp_path)
+    _git("-C", str(repo), "remote", "add", "origin", "git@github.com:acme/solo.git")
+    calls = _record_run(monkeypatch, nr)
+    monkeypatch.setattr(nr, "report_settings", lambda *a, **k: None)
+    nr.cmd_adopt(_adopt_args(repo, resume=True, apply=True))
+    assert not [c for c in calls if c[0] == "gh"]
+    assert [c for c in calls if c[0] == "git"]
+
+
+def _gh_settings(fail=(), covered=False, default="main"):
+    posted = []
+
+    def gh(*args, **kw):
+        joined = " ".join(args)
+        if joined.endswith("--jq .default_branch"):
+            return 0, default
+        if "rules/branches/" in joined:
+            return 0, _rules(checks=new_repo.CHECKS) if covered else "[]"
+        if "POST" in args:
+            posted.append(joined)
+        for f in fail:
+            if f in joined:
+                return 1, "HTTP 403: not available"
+        return 0, ""
+    return gh, posted
+
+
+def test_settings_required_failure_fails(monkeypatch, nr):
+    gh, _ = _gh_settings(fail=("rulesets",))
+    monkeypatch.setattr(nr, "gh", gh)
+    lines, failed = nr.apply_settings("acme/x", with_ruleset=True)
+    assert failed and any("NOT SET  branch ruleset" in ln for ln in lines)
+    with pytest.raises(SystemExit, match="required setting is NOT SET"):
+        nr.report_settings("acme/x", with_ruleset=True)
+
+
+def test_settings_optional_failure_passes(monkeypatch, nr):
+    gh, _ = _gh_settings(fail=("private-vulnerability-reporting", "label"))
+    monkeypatch.setattr(nr, "gh", gh)
+    lines, failed = nr.apply_settings("acme/x", with_ruleset=False)
+    assert not failed and sum("NOT SET" in ln for ln in lines) == 2
+
+
+def test_settings_add_ruleset_unless_branch_already_covered(monkeypatch, nr):
+    gh, posted = _gh_settings(covered=False)
+    monkeypatch.setattr(nr, "gh", gh)
+    nr.apply_settings("acme/x", with_ruleset=True)
+    assert posted  # an unrelated (e.g. tag-only) ruleset does not stop the add
+    gh, posted = _gh_settings(covered=True)
+    monkeypatch.setattr(nr, "gh", gh)
+    lines, _ = nr.apply_settings("acme/x", with_ruleset=True)
+    assert not posted and any(ln.strip().startswith("kept") for ln in lines)
+
+
+@pytest.mark.parametrize("got_tree,ok", [("t" * 40, True), ("u" * 40, False)])
+def test_create_checks_received_content_against_pin(monkeypatch, tmp_path, nr, got_tree, ok):
+    monkeypatch.setenv("NEW_REPO_TEMPLATE_SHA", "a" * 40)
+
+    def gh(*args, **_):
+        if args[:2] == ("api", "repos/acme/tool"):
+            return 1, "Not Found"
+        if "git/commits/" in " ".join(args):
+            return 0, "t" * 40
+        return 0, "a" * 40
+    monkeypatch.setattr(nr, "gh", gh)
+
+    def run(cmd, **_):
+        if cmd[-1] == "HEAD^{tree}":
+            return 0, got_tree
+        return 0, ""
+    monkeypatch.setattr(nr, "run", run)
+    monkeypatch.setattr(nr, "report_settings", lambda *a, **k: None)
+    args = argparse.Namespace(repo="acme/tool", kind="app", dir=str(tmp_path), public=False, apply=True)
+    if ok:
+        nr.cmd_create(args)
+    else:
+        with pytest.raises(SystemExit, match="not the pinned template"):
+            nr.cmd_create(args)

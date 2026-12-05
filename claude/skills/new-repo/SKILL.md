@@ -13,7 +13,9 @@ part so none of it is skipped. Rules it implements: rules 5 and 6 under
 - **Tool:** `~/.claude/skills/new-repo/new_repo.py` (stdlib + `gh` + `git`;
   `adopt` also needs `gitleaks`). On Windows use `python` and a Windows path.
 - `create` and `adopt` are read-only until `--apply`. `check` never writes.
-- Exit codes: `0` done, `1` refused or failed, `10` dry run with work pending.
+- Exit codes: `0` done, `1` refused or failed (including a required setting
+  that GitHub refused: the repo exists, report the `NOT SET` lines), `10` dry
+  run with work pending.
 - **Configure once** (environment variables, all optional):
   `NEW_REPO_TEMPLATE` (default `Chameleon-Labs-LLC/secure-repo-template`, a
   public template built for this), `NEW_REPO_OWNER` (default: your `gh`
@@ -54,9 +56,10 @@ The dry run is for you, not a step that waits on the user: read it, then run
 ```bash
 T=~/.claude/skills/new-repo/new_repo.py
 python3 $T create OWNER/NAME [--kind site] [--dir PARENT]   # dry run
-python3 $T create OWNER/NAME [--kind site] --apply
+python3 $T create OWNER/NAME [--kind site] [--dir PARENT] --apply   # same options as the dry run
 python3 $T adopt PATH [--name OWNER/NAME]                   # dry run: scans the whole history
-python3 $T adopt PATH --apply
+python3 $T adopt PATH [--name OWNER/NAME] --apply
+python3 $T adopt PATH [--name OWNER/NAME] --resume --apply  # after a failed push
 python3 $T check OWNER/NAME
 ```
 
