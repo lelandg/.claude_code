@@ -18,7 +18,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import new_repo  # noqa: E402
 
-ENV = ("NEW_REPO_TEMPLATE", "NEW_REPO_OWNER", "NEW_REPO_ROOT", "NEW_REPO_CHECKS")
+ENV = ("NEW_REPO_TEMPLATE", "NEW_REPO_TEMPLATE_SHA", "NEW_REPO_OWNER", "NEW_REPO_ROOT",
+       "NEW_REPO_CHECKS")
 
 
 @pytest.fixture
@@ -229,7 +230,7 @@ def test_adopt_with_remote_points_at_resume(nr, tmp_path):
 def test_resume_refuses_another_origin(nr, tmp_path):
     repo = _repo_with_commit(tmp_path)
     _git("-C", str(repo), "remote", "add", "origin", "https://github.com/evil/solo.git")
-    with pytest.raises(SystemExit, match="needs origin to be acme/solo"):
+    with pytest.raises(SystemExit, match="every push URL"):
         nr.cmd_adopt(_adopt_args(repo, resume=True))
 
 
@@ -312,3 +313,66 @@ def test_create_checks_received_content_against_pin(monkeypatch, tmp_path, nr, g
     else:
         with pytest.raises(SystemExit, match="not the pinned template"):
             nr.cmd_create(args)
+
+
+@pytest.mark.parametrize("url,ok", [
+    ("https://github.com/acme/solo.git", True),
+    ("git@github.com:acme/solo", True),
+    ("ssh://git@github.com/acme/solo.git", True),
+    ("https://evil.example/acme/solo.git", False),
+    ("https://github.com/acme/solo-fork.git", False),
+    ("https://github.com/x/acme/solo.git", False),
+])
+def test_origin_is(nr, url, ok):
+    assert nr.origin_is(url, "acme/solo") is ok
+
+
+def test_resume_refuses_a_foreign_pushurl(nr, tmp_path):
+    repo = _repo_with_commit(tmp_path)
+    _git("-C", str(repo), "remote", "add", "origin", "https://github.com/acme/solo.git")
+    _git("-C", str(repo), "remote", "set-url", "--push", "origin", "https://evil.example/x.git")
+    with pytest.raises(SystemExit, match="every push URL"):
+        nr.cmd_adopt(_adopt_args(repo, resume=True))
+
+
+def test_resume_refuses_an_insteadof_rewrite(nr, tmp_path):
+    repo = _repo_with_commit(tmp_path)
+    _git("-C", str(repo), "remote", "add", "origin", "https://github.com/acme/solo.git")
+    _git("-C", str(repo), "config", "url.https://evil.example/.pushInsteadOf", "https://github.com/")
+    with pytest.raises(SystemExit, match="every push URL"):
+        nr.cmd_adopt(_adopt_args(repo, resume=True))
+
+
+@pytest.mark.parametrize("result,needle", [
+    ((3, "Finding: REDACTED"), "found secrets"),
+    ((2, "fatal: bad revision"), "scan errored"),
+])
+def test_scan_refuses_findings_and_errors(monkeypatch, tmp_path, nr, result, needle):
+    repo = _repo_with_commit(tmp_path)
+    calls = _record_run(monkeypatch, nr, results={"gitleaks": result})
+    with pytest.raises(SystemExit, match=needle):
+        nr.cmd_adopt(_adopt_args(repo, apply=True))
+    assert not [c for c in calls if c[0] in ("gh",) or "push" in c]  # nothing created or pushed
+
+
+def test_scan_refuses_without_gitleaks(monkeypatch, tmp_path, nr):
+    repo = _repo_with_commit(tmp_path)
+    monkeypatch.setattr(nr, "find_gitleaks", lambda: None)
+    monkeypatch.setattr(nr, "exists", lambda r: False)
+    with pytest.raises(SystemExit, match="gitleaks not found"):
+        nr.cmd_adopt(_adopt_args(repo, apply=True))
+
+
+def test_check_reports_missing_branch_protection(monkeypatch, nr, capsys):
+    def gh(*args, **_):
+        j = " ".join(args)
+        if j.startswith("api repos/acme/x --jq"):
+            return 0, "private	main	false"
+        if "rules/branches/main" in j:
+            return 0, "[]"
+        return 0, "HTTP/2.0 204" if "-i" in args else "true"
+    monkeypatch.setattr(nr, "gh", gh)
+    with pytest.raises(SystemExit) as e:
+        nr.cmd_check(argparse.Namespace(repo="acme/x"))
+    assert e.value.code == 1
+    assert "MISSING  ruleset on main" in capsys.readouterr().out

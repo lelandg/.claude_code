@@ -144,7 +144,11 @@ and they differ by vendor:
   `greptile*`), so keep those entries and add yours. A reviewer that
   re-reviews pushes but is out of plan credits is advisory **only until its
   credits return**: add it with a dated note saying when they renew, and take
-  it out again on that date, or it stops gating every later PR.
+  it out again on that date, or it stops gating every later PR. The lists
+  are machine-wide (one config file covers every repo you land from that
+  machine), so add a reviewer only if it is advisory in **all** of them. One
+  that reviews only on open in one repo but re-reviews pushes in another
+  stays off the lists: wait for it by hand where it owes a review.
 - **Does its check passing mean "no findings"?** Usually not — it means the
   review ran. Findings arrive as inline comments while the summary body stays
   empty, so the check is green and the conversation tab looks clear with a

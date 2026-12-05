@@ -252,7 +252,7 @@ def cmd_create(a):
           + ("" if pinned else " (unpinned: set NEW_REPO_TEMPLATE_SHA to pin it)"))
     print(f"  clone to {dest}")
     print("  then: Dependabot alerts + security updates, private vulnerability reporting,")
-    print("        label no-ai-review, branch ruleset (PR + 7 checks, admin bypass)")
+    print(f"        label no-ai-review, branch ruleset (PR + {len(CHECKS)} checks, admin bypass)")
     if not a.apply:
         print("dry run. Add --apply to do it.")
         sys.exit(10)
@@ -299,9 +299,13 @@ def cmd_adopt(a):
     c, remotes = run(["git", "-C", str(path), "remote"])
     if a.resume:
         # Finish an adopt whose push failed: origin exists and must be this repo.
-        c, url = run(["git", "-C", str(path), "remote", "get-url", "origin"])
-        if c != 0 or not re.search(rf"[:/]{re.escape(repo)}(\.git)?/?$", url.strip()):
-            sys.exit(f"refused: --resume needs origin to be {repo}; it is {url.strip() or 'missing'}.")
+        # Check every URL a push would actually use: push URLs (pushurl) and
+        # insteadOf / pushInsteadOf rewrites, which `get-url --push --all` applies.
+        c, urls = run(["git", "-C", str(path), "remote", "get-url", "--push", "--all", "origin"])
+        urls = [u.strip() for u in urls.splitlines() if u.strip()] if c == 0 else []
+        if not urls or not all(origin_is(u, repo) for u in urls):
+            sys.exit(f"refused: --resume needs every push URL of origin to be {repo}; "
+                     f"they are {', '.join(urls) or 'missing'}.")
     elif remotes.strip():
         sys.exit(f"refused: {path} already has a remote ({', '.join(remotes.split())}). "
                  "If an earlier adopt failed while pushing, run it again with --resume.")
@@ -332,6 +336,12 @@ def cmd_adopt(a):
     report_settings(repo, with_ruleset=False)
     print("\nNo ruleset yet: its required checks do not exist in this repo. Adopt the template's files")
     print("with agent-guide section 4 as a PR, then run 'check'.")
+
+
+def origin_is(url: str, repo: str) -> bool:
+    """True when url is a github.com URL for repo (https or ssh form)."""
+    return bool(re.fullmatch(rf"(https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                             rf"{re.escape(repo)}(\.git)?/?", url.strip(), re.IGNORECASE))
 
 
 def snapshot_refs(path: Path):

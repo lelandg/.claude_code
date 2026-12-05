@@ -21,6 +21,7 @@ The installable content is in the `claude/` subdirectory of this repo. Each path
 | `claude/output-styles/*.md` | `~/.claude/output-styles/*.md` |
 | `claude/skills/*/SKILL.md` | `~/.claude/skills/*/SKILL.md` |
 | `claude/skills/*/references/*` | `~/.claude/skills/*/references/*` |
+| every other file under `claude/skills/<name>/` except `tests/` and `__pycache__/` | `~/.claude/skills/<name>/` (same relative path; a skill's tools and assets, e.g. `new-repo/new_repo.py`) |
 | `claude/skills/*/LICENSE`, `claude/skills/*/NOTICE` | `~/.claude/skills/*/` (always with their skill) |
 | `claude/skills/time.md` | `~/.claude/skills/time.md` |
 

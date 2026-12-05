@@ -51,7 +51,7 @@ Scan the repo for installable files and compare against user's existing config.
 | `claude/output-styles/*.md` | `~/.claude/output-styles/*.md` | Output styles |
 | `claude/skills/*/SKILL.md` | `~/.claude/skills/*/SKILL.md` | Skills |
 | `claude/skills/*/references/*` | `~/.claude/skills/*/references/*` | Skill refs |
-| `claude/skills/*/*.py`, `claude/skills/*/*.sh`, `claude/skills/*/scripts/*` | `~/.claude/skills/*/` (same relative path) | Bundled tools a skill runs (e.g. `new-repo/new_repo.py`, `land-pr/pr_tool.py`); install them with their skill or the skill fails. A skill's `tests/` folder is optional |
+| every other file under `claude/skills/<name>/` (tools, scripts, assets, data), except `tests/` and `__pycache__/` | `~/.claude/skills/<name>/` (same relative path) | Bundled files a skill uses (e.g. `new-repo/new_repo.py`, `land-pr/pr_tool.py`); install them with their skill or the skill fails |
 | `claude/skills/*/LICENSE`, `claude/skills/*/NOTICE` | `~/.claude/skills/*/` | Third-party license texts (always install them with their skill; see `THIRD_PARTY_NOTICES.md`) |
 | `claude/skills/time.md` | `~/.claude/skills/time.md` | Skill |
 | `claude/workflows/*.js` | `~/.claude/workflows/*.js` | Saved Workflow scripts (e.g. `/unify-agents-global-git-config`) |

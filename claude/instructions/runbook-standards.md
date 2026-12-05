@@ -31,7 +31,10 @@ every runbook faster for anyone.) Two rules follow:
   in the same shell go in **one** step, chained with `&&` where a failure must
   stop the rest and with `;` where each must run anyway (independent checks).
   In a `powershell` step `&&` needs PowerShell 7 (`pwsh`); Windows PowerShell
-  5.1 rejects it, so where the user may run 5.1 write `a; if ($?) { b }`. Write the group so it is safe to run again
+  5.1 rejects it, so where the user may run 5.1 write `a; if ($?) { b }`,
+  and single-quote that `--step` value: in double quotes the shell expands
+  `$?` when you run `runbook add`, so the stored step holds `if (0)`. Write
+  the group so it is safe to run again
   from the top (idempotent flags such as `--overwrite`, `-Force`,
   `mkdir -p`); a command that must never run twice gets a step of its own.
   Start a new step only where the shell changes, where a command asks
