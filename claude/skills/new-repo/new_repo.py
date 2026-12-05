@@ -304,8 +304,9 @@ def cmd_adopt(a):
         c, urls = run(["git", "-C", str(path), "remote", "get-url", "--push", "--all", "origin"])
         urls = [u.strip() for u in urls.splitlines() if u.strip()] if c == 0 else []
         if not urls or not all(origin_is(u, repo) for u in urls):
+            shown = ", ".join(redact_url(u) for u in urls) or "missing"
             sys.exit(f"refused: --resume needs every push URL of origin to be {repo}; "
-                     f"they are {', '.join(urls) or 'missing'}.")
+                     f"they are {shown}.")
     elif remotes.strip():
         sys.exit(f"refused: {path} already has a remote ({', '.join(remotes.split())}). "
                  "If an earlier adopt failed while pushing, run it again with --resume.")
@@ -336,6 +337,11 @@ def cmd_adopt(a):
     report_settings(repo, with_ruleset=False)
     print("\nNo ruleset yet: its required checks do not exist in this repo. Adopt the template's files")
     print("with agent-guide section 4 as a PR, then run 'check'.")
+
+
+def redact_url(url: str) -> str:
+    """url with any user:password@ part replaced, so an error never prints a credential."""
+    return re.sub(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", r"***@", url.strip(), flags=re.IGNORECASE)
 
 
 def origin_is(url: str, repo: str) -> bool:

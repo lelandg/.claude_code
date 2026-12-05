@@ -32,8 +32,10 @@ every runbook faster for anyone.) Two rules follow:
   stop the rest and with `;` where each must run anyway (independent checks).
   In a `powershell` step `&&` needs PowerShell 7 (`pwsh`); Windows PowerShell
   5.1 rejects it, so where the user may run 5.1 write `a; if ($?) { b }`,
-  and single-quote that `--step` value: in double quotes the shell expands
-  `$?` when you run `runbook add`, so the stored step holds `if (0)`. Write
+  and single-quote that `--step` value in Bash or PowerShell: in double
+  quotes they expand `$?` when you run `runbook add`, so the stored step
+  holds `if (0)`. From cmd.exe use double quotes (cmd does not expand `$?`,
+  and single quotes do not protect the `|` separators there). Write
   the group so it is safe to run again
   from the top (idempotent flags such as `--overwrite`, `-Force`,
   `mkdir -p`); a command that must never run twice gets a step of its own.

@@ -376,3 +376,17 @@ def test_check_reports_missing_branch_protection(monkeypatch, nr, capsys):
         nr.cmd_check(argparse.Namespace(repo="acme/x"))
     assert e.value.code == 1
     assert "MISSING  ruleset on main" in capsys.readouterr().out
+
+
+def test_resume_refusal_never_prints_a_credential(nr, tmp_path):
+    repo = _repo_with_commit(tmp_path)
+    _git("-C", str(repo), "remote", "add", "origin", "https://github.com/acme/solo.git")
+    _git("-C", str(repo), "remote", "set-url", "--push", "origin",
+         "https://user:s3cret-token@evil.example/x.git")
+    with pytest.raises(SystemExit) as e:
+        nr.cmd_adopt(_adopt_args(repo, resume=True))
+    assert "s3cret-token" not in str(e.value) and "***@evil.example" in str(e.value)
+
+
+def test_redact_url_keeps_ssh_form(nr):
+    assert nr.redact_url("git@github.com:acme/solo.git") == "git@github.com:acme/solo.git"
