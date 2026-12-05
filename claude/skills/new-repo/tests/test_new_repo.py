@@ -514,3 +514,42 @@ def test_scan_reads_original_objects_not_replacements(monkeypatch, tmp_path, nr)
     nr.scan_refs(repo, [(head, "refs/heads/main")])
     assert seen["env"].get("GIT_NO_REPLACE_OBJECTS") == "1"
     assert seen["subject"] != "decoy"
+
+
+def test_adopt_refuses_a_secret_hidden_by_a_replace_ref(monkeypatch, tmp_path, nr):
+    """End to end with the real gitleaks: a credential in the original commit, a clean
+    replacement over it. adopt must refuse before any gh call creates a repository."""
+    exe = nr.find_gitleaks()
+    if not exe:
+        pytest.skip("gitleaks is not installed")
+    import secrets
+    import string
+    token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits)
+                             for _ in range(36))  # built at run time: no secret in the repo
+    repo = tmp_path / "solo"
+    repo.mkdir()
+    _git("init", "-q", "-b", "main", str(repo))
+    (repo / "config.txt").write_text(f"token = {token}\n")
+    _git("-C", str(repo), "add", "config.txt")
+    (tmp_path / "nohooks").mkdir()  # a global secret hook would refuse this commit
+    _git("-C", str(repo), *ID, "-c", f"core.hooksPath={tmp_path / 'nohooks'}",
+         "commit", "-q", "-m", "original")
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    (repo / "config.txt").write_text("token = none\n")
+    _git("-C", str(repo), "add", "config.txt")
+    tree = subprocess.run(["git", "-C", str(repo), "write-tree"],
+                          capture_output=True, text=True).stdout.strip()
+    clean = subprocess.run(["git", "-C", str(repo), *ID, "commit-tree", tree, "-m", "clean"],
+                           capture_output=True, text=True).stdout.strip()
+    _git("-C", str(repo), "replace", head, clean)
+    real_run = nr.run
+
+    def run(cmd, **kw):
+        assert cmd[0] != "gh", "a gh call ran before the scan refused"
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(nr, "run", run)
+    monkeypatch.setattr(nr, "exists", lambda r: False)
+    with pytest.raises(SystemExit, match="found secrets"):
+        nr.cmd_adopt(_adopt_args(repo, apply=True))
