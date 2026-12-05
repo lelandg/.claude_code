@@ -438,3 +438,14 @@ def test_first_adopt_refuses_a_rewritten_origin(monkeypatch, tmp_path, nr):
     with pytest.raises(SystemExit, match="every push URL"):
         nr.cmd_adopt(_adopt_args(repo, apply=True))
     assert not [c for c in calls if c[0] == "git" and "push" in c]
+
+
+def test_redact_url_hides_credentials_keeps_scheme(nr):
+    assert nr.redact_url("https://u:tok@github.com/a/b.git") == "https://***@github.com/a/b.git"
+
+
+def test_redact_url_stops_at_query_and_fragment(nr):
+    for url in ("https://evil.example?owner=alice@example.net/x.git",
+                "https://evil.example#frag@example.net/x.git",
+                "https://github.com/a/b.git"):
+        assert nr.redact_url(url) == url

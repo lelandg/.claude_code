@@ -389,7 +389,7 @@ def cmd_adopt(a):
 
 def redact_url(url: str) -> str:
     """url with any user:password@ part replaced, so an error never prints a credential."""
-    return re.sub(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", r"***@", url.strip(), flags=re.IGNORECASE)
+    return re.sub(r"^([a-z][a-z0-9+.-]*://)[^/@?#]*@", r"\g<1>***@", url.strip(), flags=re.IGNORECASE)
 
 
 def origin_is(url: str, repo: str) -> bool:

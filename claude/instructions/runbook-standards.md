@@ -35,7 +35,9 @@ every runbook faster for anyone.) Two rules follow:
   and single-quote that `--step` value in Bash or PowerShell: in double
   quotes they expand `$?` when you run `runbook add`, so the stored step
   holds `if (0)`. From cmd.exe use double quotes (cmd does not expand `$?`,
-  and single quotes do not protect the `|` separators there). Write
+  and single quotes do not protect the `|` separators there); inside such a
+  step quote with single quotes (`git commit -m 'Fix bug'`), which
+  PowerShell accepts and cmd passes through untouched. Write
   the group so it is safe to run again
   from the top (idempotent flags such as `--overwrite`, `-Force`,
   `mkdir -p`); a command that must never run twice gets a step of its own.
