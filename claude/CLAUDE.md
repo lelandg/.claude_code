@@ -20,8 +20,8 @@ Read it there before writing any date; otherwise run `date '+%Y-%m-%d %H:%M'`
 - **Code review:** when I ask you to review code, use the built-in `/code-review`
   skill (it carries out the structured-review convention from the shared
   rules). Where a repo ships its own pre-PR reviewer, use that before opening
-  a PR. (The `code-reviewer` agent in `claude/agents/` predates the built-in
-  skill and is no longer the default.)
+  a PR. The old `code-reviewer` agent is retired: the built-in skill
+  replaces it.
 - **Documentation:** when I ask for docs, use the documentation skills
   (`project-documenter` / `technical-documenter`).
 - **Plans:** when the `writing-plans` or `brainstorming` skill creates a design
@@ -127,6 +127,12 @@ other systems in pursuit of a goal).
   (`skill: repo-doctor`; tool: `~/.claude/skills/repo-doctor/audit.py`).
   Triage only — dispatches `/unify-agents-md` → `/claude-md-optimizer` →
   `/update-code-map` → `/version-manager` in that dependency order.
+- `/new-repo [create <owner/name> [--kind site] | adopt <path> | check <owner/name>]`
+  — every new repository: private, from your secure template, settings
+  applied, code through a PR; `adopt` puts a local-only repo on GitHub after a
+  full-history gitleaks scan (`skill: new-repo`; tool:
+  `~/.claude/skills/new-repo/new_repo.py`). Dry-run by default, `--apply` to
+  write.
 - **Central runbook** (not a skill; a CLI) — every step waiting on you:
   `python /path/to/projects/_runbook/runbook.py add|add-decision|list|show|verified|reopen|reply|restore`
   (alias it as `runbook`; install from `tools/runbook/` in the config repo).

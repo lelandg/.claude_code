@@ -17,7 +17,9 @@ the primary benefit. The OpenAI and Google pools are also separate from the
 Claude plan, so council work preserves Claude headroom.
 
 Every PR is reviewed by each seated council member before it opens, and by
-the repo's automated reviewers (named in the repo's `AGENTS.md`) after. Rate each member from its measured findings, and change
+the repo's automated reviewers (named in the repo's `AGENTS.md`) after. A
+reviewer that reviews only once when a PR opens is advisory: never waited for
+on later commits (`~/.claude/instructions/pr-review-automation.md`). Rate each member from its measured findings, and change
 the council file when one stops earning its place.
 
 ## Review council (2026-11-25)

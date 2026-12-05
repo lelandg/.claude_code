@@ -67,7 +67,6 @@ Any skill prefixed with `cl-` (e.g. `cl-project-init`) is a **sanitized example 
 │   │   ├── README.md                  # Agent documentation
 │   │   ├── CLAUDE.md                  # Agent-specific instructions
 │   │   ├── Claude-Code-Agents-Documentation.md  # Full agent architecture reference
-│   │   ├── code-reviewer.md           # Code review agent (Opus)
 │   │   └── specs/
 │   │       └── CLAUDE_CodeMap.md      # CodeMap spec (copy for agent access)
 │   ├── instructions/                  # On-demand reference docs
@@ -120,6 +119,7 @@ Any skill prefixed with `cl-` (e.g. `cl-project-init`) is a **sanitized example 
 │       ├── install-claude-config/     # Install config into ~/.claude/
 │       ├── land-pr/                   # Finish PRs: classify, bump at merge, merge, tag, close drafts
 │       ├── model-registry/            # Wire current LLM model IDs from a published registry
+│       ├── new-repo/                  # Create/adopt repos the secure way: template, private, settings, PR-only code
 │       ├── product-manager/           # Product management toolkit
 │       ├── project-documenter/        # Per-project user-facing docs generator
 │       ├── raginclude-generator/      # Generate .raginclude file for RAG ingest
@@ -364,11 +364,7 @@ Add any of these to your own file one at a time, once you know you want them.
 ## Key Features
 
 ### Agents
-One specialized agent ships today, with a focused system prompt, a specified model, and scoped tool access:
-
-- **Code Reviewer** - Thorough code review with verification-before-claims approach
-
-Earlier revisions carried five more agents (software-engineer, performance-optimizer, test-generator, documentation-specialist, research-assistant). They retired in August 2026 — built-in Claude Code capabilities and the skills below cover their jobs — and their definitions remain in git history.
+No custom agent ships today. Earlier revisions carried six (software-engineer, performance-optimizer, test-generator, documentation-specialist, research-assistant, code-reviewer). The first five retired in August 2026 and code-reviewer in November 2026, when Claude Code's built-in `/code-review` skill took over its job; built-in capabilities and the skills below cover the rest. Their definitions remain in git history, and `claude/agents/README.md` shows the format for writing your own.
 
 ### Skills
 Custom skills extend Claude Code with repeatable workflows:
@@ -394,13 +390,14 @@ Custom skills extend Claude Code with repeatable workflows:
 - **sync-claude-config** - Syncs `~/.claude/` back to this repo with automatic sanitization of private info
 - **version-manager** - Standardized version bumping and changelog currency for any repo, in any stack. Auto-detects where the version lives (pyproject, package.json, `VERSION` file, module constants, README display) with no per-repo config, reconciles git history against the changelog, and reconstructs missing git tags from history. Dry-run by default. `release --no-tag` commits a bump and leaves the tag to the lander, and writes keep each file's line endings.
 - **land-pr** - Drives every pull request to merged or closed. `status` classifies each open PR (READY, WAITING, THREADS, FAILING, CONFLICT, REVIEW, BLOCKED, SUPERSEDED, AUTOFIX, DRAFT, EXTERNAL, ELSEWHERE, with a STALE overlay); `land <owner/repo#N> --apply` cuts the version bump at merge time from the PR body's `## Release notes` section, waits for checks, merges in the repo's own style, tags the merge commit and closes leftover autofix drafts; `sweep --apply` does that for the whole backlog. Keeps no state, so a run that times out waiting on CI is finished by running it again from any session. Which accounts count as yours and where your clones live go in `~/.claude/land-pr.json` (`{"owners": [...], "code_roots": [...]}`); with nothing set it surveys only the account `gh` is signed in as. Stdlib + `gh` + `git`; delegates bumps to `version-manager`.
+- **new-repo** - Every new repository the same way: `create OWNER/NAME` makes it private from a secure template, clones it, and applies the settings a template cannot copy (Dependabot alerts and security updates, private vulnerability reporting, a branch ruleset that requires a PR and the template's security checks); `adopt PATH` puts a local-only repo on GitHub, private, only after a clean full-history `gitleaks` scan; `check OWNER/NAME` audits an existing one. Read-only until `--apply`. Configure with `NEW_REPO_TEMPLATE`, `NEW_REPO_OWNER`, `NEW_REPO_ROOT` and `NEW_REPO_CHECKS`; the default template is the public `Chameleon-Labs-LLC/secure-repo-template`. Stdlib + `gh` + `git`
 - **time** - Tracks execution time for each step in a workflow
 
 #### Which skills fit your setup?
 
 | Tag | Meaning | Skills |
 |---|---|---|
-| **General** | Works anywhere as shipped | update-code-map, feature-documenter, project-documenter, technical-documenter, claude-md-optimizer, graphify, raginclude-generator, disk-doctor, unify-agents-md, unify-agents-global-git-config, repo-doctor, yt-transcript, product-manager, astrocade-game-creation, install-claude-config, sync-claude-config, version-manager, land-pr, getting-started, github-stacked-prs, model-registry, discord-post, time |
+| **General** | Works anywhere as shipped | update-code-map, feature-documenter, project-documenter, technical-documenter, claude-md-optimizer, graphify, raginclude-generator, disk-doctor, unify-agents-md, unify-agents-global-git-config, repo-doctor, yt-transcript, product-manager, astrocade-game-creation, install-claude-config, sync-claude-config, version-manager, land-pr, new-repo, getting-started, github-stacked-prs, model-registry, discord-post, time |
 | **Template** | Works once you fill in your own details | cl-project-init (company name, brand, stack), html-doc (house style and `template.html`), doc-all-projects (your project list in `~/.claude/my-projects.yaml`) |
 | **Personal** | Built around the author's own machines or projects; read before using | update-hermes (a Hermes Agent run from a source checkout with local patches), imageai-cli (only useful inside the author's ImageAI repo), agent-config-sync (one WSL home plus one Windows home kept in step) |
 

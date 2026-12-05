@@ -2518,9 +2518,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="minutes to wait on checks before exiting 3 (default 8)")
     la.add_argument("--accept-missing-review", dest="accept_missing",
                     action="store_true",
-                    help="land although the automated reviewer that acted on "
+                    help="land although an automated reviewer that acted on "
                          "this PR earlier has not reviewed the head (it is "
-                         "gone, or will not re-review). Never skips a check "
+                         "gone, or will not re-review). Waives every such "
+                         "missing review on the PR. Never skips a check "
                          "or a running workflow; never implied; never in sweep")
     la.add_argument("--approved-head", dest="approved", metavar="SHA",
                     help="the owner approved this PR, opened by someone else, "

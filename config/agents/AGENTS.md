@@ -182,7 +182,9 @@ PR — unpushed commits kept local on purpose, WIP edits, untracked scratch file
    public.** A repo with no remote is a defect: `gitleaks git` its history,
    create it `--private`, push, say so.
 
-   Full text of rules 5 and 6: `~/.claude/instructions/git-workflow.md`.
+   Rules 5 and 6 have one tool: `python3 ~/.claude/skills/new-repo/new_repo.py
+   create|adopt|check` (skill `new-repo`), read-only until `--apply`. Full
+   text: `~/.claude/instructions/git-workflow.md`.
 
 ### Shipping autonomy
 
@@ -217,6 +219,8 @@ Gates before merge, by the riskiest thing the change touches:
   Never make a PR wait on a review you cannot run: name the member that
   failed in the PR body and go on.
 - **Merge** only when checks are green, the automated PR review has arrived
+  (a silent advisory reviewer is named in the PR body instead:
+  `pr-review-automation.md`)
   and every finding is fixed or answered, the council's findings are
   reconciled, and no dependency advisory this PR introduced or touched is
   left open with a fix available (a pre-existing one gets its own same-day

@@ -45,42 +45,13 @@ Claude Code will automatically select and invoke the appropriate agent based on 
 
 ## Available Agents
 
-This directory ships one agent. Earlier revisions carried a larger roster
+This directory ships no agents now. Earlier revisions carried a roster
 (documentation-specialist, research-assistant, software-engineer,
-test-generator, performance-optimizer); those retired in August 2026 —
-built-in Claude Code capabilities and the skills in `claude/skills/` cover
-their jobs now. Their definitions remain available in git history.
-
-### Code Reviewer (`code-reviewer.md`)
-**Model:** Opus  
-**Color:** Green  
-**Purpose:** Reviews code for quality, bugs, performance issues, and best practices
-
-**Key Capabilities:**
-- Bug detection (logic errors, edge cases, resource leaks, security issues)
-- Code quality analysis (SOLID principles, design patterns, maintainability)
-- Performance review (algorithm efficiency, bottlenecks, memory usage)
-- Best practices compliance (language idioms, project standards)
-- Provides specific, actionable improvement suggestions
-
-**Review Structure:**
-1. Summary overview
-2. Critical issues (must fix)
-3. Important suggestions (quality/performance)
-4. Minor suggestions (style/optimization)
-5. Positive observations
-
-**When to Use:**
-- After implementing new features or functions
-- Following code refactoring
-- When explicitly requested for code review
-- Automatically after writing significant code blocks
-
-**Example Usage:**
-```
-User: "I've refactored the mesh generation pipeline. Can you check if it looks good?"
-Assistant: "I'll use the code-reviewer agent to thoroughly review your refactored mesh generation pipeline."
-```
+test-generator, performance-optimizer, code-reviewer); the first five retired
+in August 2026 and code-reviewer in November 2026 — built-in Claude Code
+capabilities (the `/code-review` skill among them) and the skills in
+`claude/skills/` cover their jobs now. Their definitions remain available in
+git history. Use the format below to write your own.
 
 ## Agent Configuration Format
 
@@ -126,6 +97,6 @@ To create a new agent:
 ## Notes
 
 - Agents are designed to be proactive when appropriate
-- Some agents (like code-reviewer) may be invoked automatically after certain actions
+- Some agents may be invoked automatically after certain actions
 - Agents follow project-specific standards from CLAUDE.md files when available
 - Each agent has access to specific tools optimized for their purpose

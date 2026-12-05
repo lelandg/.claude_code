@@ -53,7 +53,7 @@ cp config/agents/AGENTS.md ~/.config/agents/AGENTS.md
 | Author's MCP | `mcp.json` | The author's own servers: GitHub, chrome-devtools, ACE Studio. Review before registering |
 | Status Line | `statusline-command.sh` | Two-line status bar: user@host, path, git branch/worktree; model, context %, rate-limit badges, PR badge, session name |
 | Agentic Template | `agentic_prompt_template.md` | Template for autonomous agent workflows |
-| 1 Agent | `agents/*.md` | code-reviewer (the other five retired in August 2026 — see `claude/agents/README.md`) |
+| Agents | `agents/*.md` | none ship now: the last one, code-reviewer, retired in November 2026 for the built-in `/code-review` skill — see `claude/agents/README.md` |
 | Agent Specs | `agents/specs/CLAUDE_CodeMap.md` | CodeMap spec copy for agent access |
 | 13 Instructions | `instructions/*.md` | credentials, environment, file-dispositions, file-operations, git-workflow, github-issues, landing-and-versioning, model-delegation, package-min-age, plan-templates, pr-review-automation, runbook-standards, security-scanning |
 | 3 Output Styles | `output-styles/*.md` | genui, html, technical-quality |
@@ -231,11 +231,9 @@ Use `${VAR_NAME}` syntax for environment variable references (never hardcode tok
 
 ## Agents
 
-One specialized agent is included:
+No custom agent ships now. The last one, code-reviewer, retired in November 2026: Claude Code's built-in `/code-review` skill does its job.
 
-| Agent | Model | Best For |
-|-------|-------|----------|
-| **code-reviewer** | Fable | Reviewing code for bugs, quality, performance, and best practices |
+**Upgrading an older install?** Re-running the installer adds and updates files but never removes one, so a copy installed before the retirement stays in `~/.claude/agents/code-reviewer.md`. Move it out (keep it if you changed it): `mkdir -p ~/.claude/agents/retired && mv ~/.claude/agents/code-reviewer.md ~/.claude/agents/retired/code-reviewer-$(date +%Y%m%d%H%M%S).md` (a dated name, so an earlier archived copy is never overwritten).
 
 Five others (software-engineer, performance-optimizer, documentation-specialist, research-assistant, test-generator) were retired in August 2026 — Claude Code's own general-purpose agent had caught up with them, and a thin wrapper that only restates the default is worse than no wrapper, because it looks like it adds something. `claude/agents/README.md` has the reasoning.
 
@@ -379,7 +377,7 @@ After installation, verify everything works:
 
 - [ ] **Restart Claude Code** - Required to load new config
 - [ ] **Check status line** - Two-line bar with user@host + path on top, model + context % below
-- [ ] **Test an agent** - Ask "review this code" to trigger code-reviewer
+- [ ] **Test a review** - Run `/code-review` on a small diff
 - [ ] **Test GitHub MCP** - Ask about a GitHub repo to verify the MCP server works
 - [ ] **Check plugins** - Run `/help` to see available skills and commands
 - [ ] **Verify AGENTS.md** - Your personal info is filled in at `~/.config/agents/AGENTS.md` (not placeholders)
@@ -401,9 +399,8 @@ After installation, verify everything works:
 ├── agentic_prompt_template.md         # Agentic workflow template
 ├── agents/                            # Custom agent definitions
 │   ├── CLAUDE.md                      # Agent-specific instructions
-│   ├── code-reviewer.md
 │   ├── Claude-Code-Agents-Documentation.md
-│   ├── README.md                       # Why the other five agents were retired
+│   ├── README.md                       # Why the custom agents were retired
 │   └── specs/
 │       └── CLAUDE_CodeMap.md          # CodeMap spec for agent access
 ├── instructions/                      # On-demand reference docs

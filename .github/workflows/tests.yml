@@ -26,6 +26,7 @@ jobs:
         suite:
           - claude/skills/disk-doctor
           - claude/skills/land-pr
+          - claude/skills/new-repo
           - claude/skills/version-manager
           - tools/agent-config-sync
           - tools/ci-local
