@@ -40,7 +40,9 @@ DEFAULT_CHECKS = ["gitleaks", "osv-scanner", "zizmor", "npm audit", "npm audit s
                   "hook test suite", "shellcheck"]
 CHECKS = [c.strip() for c in os.environ.get("NEW_REPO_CHECKS", "").split(",") if c.strip()] \
     or DEFAULT_CHECKS
-NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+# Owner: starts with a letter or digit. Repo: never starts with '-' (a gh flag) and is
+# never '.' or '..' (a path segment in the API URL); full_name() rejects those two.
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*$")
 
 
 def root() -> Path:
@@ -58,12 +60,20 @@ def default_owner() -> str:
 
 
 def run(cmd, cwd=None, stdin=None):
-    """Run a command; return (code, stdout+stderr). Never raises on a non-zero exit."""
+    """Run a command; never raises on a non-zero exit.
+
+    Returns (code, text): stdout alone on success, so a warning on stderr can never be
+    read as a result; stdout and stderr together on failure, for the message.
+    """
+    if cwd is not None and not Path(cwd).is_dir():
+        return 1, f"folder not found: {cwd}"
     try:
         r = subprocess.run(cmd, cwd=cwd, input=stdin, capture_output=True, text=True,
                            encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return 127, f"{cmd[0]}: not found"
+    if r.returncode == 0:
+        return 0, r.stdout.strip()
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
@@ -73,7 +83,7 @@ def gh(*args, stdin=None):
 
 def full_name(name: str) -> str:
     name = name if "/" in name else f"{default_owner()}/{name}"
-    if not NAME_RE.match(name):
+    if not NAME_RE.match(name) or name.split("/")[1] in (".", ".."):
         sys.exit(f"refused: '{name}' is not OWNER/NAME")
     return name
 
@@ -192,6 +202,7 @@ def cmd_create(a):
     if not a.apply:
         print("dry run. Add --apply to do it.")
         sys.exit(10)
+    parent.mkdir(parents=True, exist_ok=True)  # e.g. Web/ under a fresh root
     c, t = run(["gh", "repo", "create", repo, f"--{vis}", "--template", TEMPLATE, "--clone"], cwd=str(parent))
     if c != 0:
         sys.exit(f"gh repo create failed:\n{t}")
@@ -215,8 +226,11 @@ def find_gitleaks():
 
 def cmd_adopt(a):
     path = Path(a.path).resolve()
-    if run(["git", "-C", str(path), "rev-parse", "--git-dir"])[0] != 0:
+    c, top = run(["git", "-C", str(path), "rev-parse", "--show-toplevel"])
+    if c != 0:
         sys.exit(f"refused: {path} is not a git repository")
+    if Path(top).resolve() != path:
+        sys.exit(f"refused: {path} is inside the repository at {top}. Adopt that folder instead.")
     c, remotes = run(["git", "-C", str(path), "remote"])
     if remotes.strip():
         sys.exit(f"refused: {path} already has a remote ({', '.join(remotes.split())}). Nothing to adopt.")

@@ -6,8 +6,10 @@ None of these touch GitHub: `gh` is replaced where a test needs it.
 """
 from __future__ import annotations
 
+import argparse
 import importlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -65,5 +67,44 @@ def test_bare_name_without_any_owner_refuses(monkeypatch, nr):
 
 def test_full_name_passes_through_and_validates(nr):
     assert nr.full_name("acme/tool") == "acme/tool"
+    assert nr.full_name("acme/.dotfiles") == "acme/.dotfiles"
+    assert nr.full_name("acme/my_tool-2.0") == "acme/my_tool-2.0"
+
+
+@pytest.mark.parametrize("bad", ["acme/bad name", "acme/..", "acme/.", "acme/-flag",
+                                 "-acme/tool", ".acme/tool", "acme/tool/extra"])
+def test_full_name_refuses_unsafe(nr, bad):
     with pytest.raises(SystemExit, match="not OWNER/NAME"):
-        nr.full_name("acme/bad name")
+        nr.full_name(bad)
+
+
+PY = sys.executable
+
+
+def test_run_success_returns_stdout_only(nr):
+    code, out = nr.run([PY, "-c", "import sys; print('3'); print('warning: x', file=sys.stderr)"])
+    assert (code, out) == (0, "3")
+
+
+def test_run_failure_keeps_stderr(nr):
+    code, out = nr.run([PY, "-c", "import sys; print('boom', file=sys.stderr); sys.exit(2)"])
+    assert code == 2 and "boom" in out
+
+
+def test_run_missing_cwd_is_not_reported_as_missing_tool(nr, tmp_path):
+    code, out = nr.run([PY, "-c", "pass"], cwd=str(tmp_path / "nope"))
+    assert code == 1 and "folder not found" in out and "not found" != out
+
+
+def _git(*args):
+    subprocess.run(["git", *args], check=True, capture_output=True)
+
+
+def test_adopt_refuses_a_subfolder_of_a_repo(nr, tmp_path):
+    repo = tmp_path / "outer"
+    sub = repo / "inner"
+    sub.mkdir(parents=True)
+    _git("init", "-q", str(repo))
+    args = argparse.Namespace(path=str(sub), name=None, public=False, apply=False)
+    with pytest.raises(SystemExit, match="inside the repository"):
+        nr.cmd_adopt(args)
