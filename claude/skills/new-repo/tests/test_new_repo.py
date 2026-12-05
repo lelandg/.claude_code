@@ -108,3 +108,77 @@ def test_adopt_refuses_a_subfolder_of_a_repo(nr, tmp_path):
     args = argparse.Namespace(path=str(sub), name=None, public=False, apply=False)
     with pytest.raises(SystemExit, match="inside the repository"):
         nr.cmd_adopt(args)
+
+
+def _rules(pr=True, checks=None):
+    rules = [{"type": "deletion"}]
+    if pr:
+        rules.append({"type": "pull_request", "parameters": {}})
+    if checks is not None:
+        rules.append({"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": c} for c in checks]}})
+    return json.dumps(rules)
+
+
+def test_ruleset_covers_full_protection(nr):
+    assert nr.ruleset_covers(_rules(checks=nr.CHECKS)) == (True, "")
+
+
+@pytest.mark.parametrize("rules,needle", [
+    ("[]", "no pull request rule"),
+    (_rules(pr=False, checks=["gitleaks"]), "no pull request rule"),
+    (_rules(checks=["gitleaks"]), "checks not required: osv-scanner"),
+    ("not json", "could not read"),
+])
+def test_ruleset_covers_refuses_partial(nr, rules, needle):
+    ok, detail = nr.ruleset_covers(rules)
+    assert not ok and needle in detail
+
+
+def _create_args(tmp_path):
+    return argparse.Namespace(repo="acme/tool", kind="app", dir=str(tmp_path), public=False, apply=False)
+
+
+def _fake_gh(sha):
+    def gh(*args, **_):
+        if args[:2] == ("api", "repos/acme/tool"):
+            return 1, "Not Found"  # the new repo does not exist yet
+        return 0, sha
+    return gh
+
+
+def test_create_refuses_template_drift(monkeypatch, tmp_path, nr):
+    monkeypatch.setenv("NEW_REPO_TEMPLATE_SHA", "a" * 40)
+    monkeypatch.setattr(nr, "gh", _fake_gh("b" * 40))
+    with pytest.raises(SystemExit, match="pinned NEW_REPO_TEMPLATE_SHA"):
+        nr.cmd_create(_create_args(tmp_path))
+
+
+def test_create_accepts_pinned_template(monkeypatch, tmp_path, nr):
+    monkeypatch.setenv("NEW_REPO_TEMPLATE_SHA", "A" * 40)
+    monkeypatch.setattr(nr, "gh", _fake_gh("a" * 40))
+    with pytest.raises(SystemExit) as e:
+        nr.cmd_create(_create_args(tmp_path))
+    assert e.value.code == 10  # dry run reached
+
+
+def test_adopt_scan_includes_merges_and_text(monkeypatch, tmp_path, nr):
+    repo = tmp_path / "solo"
+    repo.mkdir()
+    _git("init", "-q", str(repo))
+    calls = []
+    real_run = nr.run
+
+    def run(cmd, **kw):
+        if cmd[0] == "gitleaks":
+            calls.append(cmd)
+            return 0, ""
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(nr, "run", run)
+    monkeypatch.setattr(nr, "find_gitleaks", lambda: "gitleaks")
+    monkeypatch.setattr(nr, "exists", lambda r: False)
+    args = argparse.Namespace(path=str(repo), name="acme/solo", public=False, apply=False)
+    with pytest.raises(SystemExit):
+        nr.cmd_adopt(args)
+    assert calls and "--log-opts=--all --diff-merges=first-parent --text" in calls[0]

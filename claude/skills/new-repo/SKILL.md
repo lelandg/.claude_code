@@ -19,7 +19,10 @@ part so none of it is skipped. Rules it implements: rules 5 and 6 under
   public template built for this), `NEW_REPO_OWNER` (default: your `gh`
   login), `NEW_REPO_ROOT` (where clones go; default: the current directory),
   `NEW_REPO_CHECKS` (comma-separated required checks; default: the template's
-  security workflow jobs). If you use your own template, set
+  security workflow jobs), `NEW_REPO_TEMPLATE_SHA` (pin the template commit
+  you reviewed: `create` refuses when the template has moved, because its
+  files land on the default branch without a review). If you use your own
+  template, set
   `NEW_REPO_CHECKS` to its job names, or the ruleset requires checks that
   never run.
 - A PR by the owner merges under the ruleset without `--admin`.

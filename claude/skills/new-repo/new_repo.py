@@ -18,6 +18,7 @@ gitleaks runs with --redact.
 Configuration (environment variables, all optional):
   NEW_REPO_TEMPLATE  template repository, OWNER/NAME
                      (default: Chameleon-Labs-LLC/secure-repo-template, a public one)
+  NEW_REPO_TEMPLATE_SHA  the template commit you reviewed; create refuses on drift
   NEW_REPO_OWNER     owner for a bare NAME (default: the `gh` login)
   NEW_REPO_ROOT      folder new clones go under (default: the current directory);
                      --kind site clones under its Web/ subfolder
@@ -149,6 +150,27 @@ def apply_settings(repo: str, with_ruleset: bool):
     return out
 
 
+def ruleset_covers(rules_json: str):
+    """(ok, detail) for the JSON of GET repos/{repo}/rules/branches/{branch}.
+
+    ok only when a pull request is required and every required check is configured.
+    """
+    try:
+        rules = json.loads(rules_json or "[]")
+    except json.JSONDecodeError:
+        return False, "could not read the branch rules"
+    types = {r.get("type") for r in rules}
+    have = {c.get("context") for r in rules if r.get("type") == "required_status_checks"
+            for c in (r.get("parameters") or {}).get("required_status_checks", [])}
+    missing = []
+    if "pull_request" not in types:
+        missing.append("no pull request rule")
+    lacking = [c for c in CHECKS if c not in have]
+    if lacking:
+        missing.append("checks not required: " + ", ".join(lacking))
+    return not missing, "; ".join(missing)
+
+
 def cmd_check(a):
     repo = full_name(a.repo)
     c, t = gh("api", f"repos/{repo}", "--jq", "[.visibility, .default_branch, (.archived|tostring)] | @tsv")
@@ -173,8 +195,11 @@ def cmd_check(a):
         line(t.strip() == "true", "private vulnerability reporting")
     else:
         print("  n/a      private vulnerability reporting (public repositories only)")
-    c, t = gh("api", f"repos/{repo}/rulesets", "--jq", "[.[]|select(.enforcement==\"active\")]|length")
-    line(c == 0 and t.strip() not in ("", "0"), "active branch ruleset")
+    # The rules that actually apply to the default branch, from every active ruleset:
+    # any active ruleset is not enough (it may cover tags or another branch).
+    c, t = gh("api", f"repos/{repo}/rules/branches/{branch}")
+    ok, detail = ruleset_covers(t if c == 0 else "[]")
+    line(ok, f"ruleset on {branch}: PR + required checks", detail)
     for path in (".github/CODEOWNERS", ".github/workflows/security.yml", ".github/dependabot.yml",
                  "Scripts/githooks/pre-commit", "AGENTS.md"):
         c, _ = gh("api", f"repos/{repo}/contents/{path}", "--jq", ".path")
@@ -195,7 +220,13 @@ def cmd_create(a):
     c, sha = gh("api", f"repos/{TEMPLATE}/commits/HEAD", "--jq", ".sha")
     if c != 0:
         sys.exit(f"cannot read the template: {sha}")
-    print(f"create {repo} ({vis}) from {TEMPLATE}@{sha[:7]}")
+    # The template's files land on the default branch unreviewed, so pin what you trust.
+    pinned = os.environ.get("NEW_REPO_TEMPLATE_SHA", "").strip().lower()
+    if pinned and sha.strip().lower() != pinned:
+        sys.exit(f"refused: {TEMPLATE} is at {sha[:12]}, not the pinned NEW_REPO_TEMPLATE_SHA "
+                 f"{pinned[:12]}. Review the template's new commits, then update the pin.")
+    print(f"create {repo} ({vis}) from {TEMPLATE}@{sha[:7]}"
+          + ("" if pinned else " (unpinned: set NEW_REPO_TEMPLATE_SHA to pin it)"))
     print(f"  clone to {dest}")
     print("  then: Dependabot alerts + security updates, private vulnerability reporting,")
     print("        label no-ai-review, branch ruleset (PR + 7 checks, admin bypass)")
@@ -243,7 +274,11 @@ def cmd_adopt(a):
     exe = find_gitleaks()
     if not exe:
         sys.exit("refused: gitleaks not found on PATH or in ~/.local/bin. No scan, no push.")
-    c, t = run([exe, "git", "--no-banner", "--redact", "--exit-code", "3", "--log-opts=--all", str(path)])
+    # A non-empty --log-opts replaces gitleaks' own defaults, so ask for merge patches and
+    # text patches explicitly (same options as the security workflow): otherwise a secret
+    # added while resolving a merge, or in a `-diff` path, is never scanned.
+    c, t = run([exe, "git", "--no-banner", "--redact", "--exit-code", "3",
+                "--log-opts=--all --diff-merges=first-parent --text", str(path)])
     if c == 3:
         sys.exit("refused: gitleaks found secrets in the history (values redacted):\n" + t[-3000:] +
                  "\nNothing was pushed. Rotation and any history rewrite are the user's call.")
@@ -259,7 +294,11 @@ def cmd_adopt(a):
     for what in ("--all", "--tags"):
         c, t = run(["git", "-C", str(path), "push", "origin", what])
         if c != 0:
-            sys.exit(f"git push {what} failed (the GitHub repo exists and is {vis}):\n{t}")
+            # 'adopt' refuses a repo with a remote, so it cannot be re-run: say how to finish.
+            sys.exit(f"git push {what} failed (the GitHub repo {repo} exists and is {vis}):\n{t}\n\n"
+                     f"The history was scanned clean. To finish, once the cause is fixed:\n"
+                     f"  git -C \"{path}\" push origin --all && git -C \"{path}\" push origin --tags\n"
+                     f"then run 'check {repo}'.")
     c, branch = run(["git", "-C", str(path), "rev-parse", "--abbrev-ref", "HEAD"])
     run(["git", "-C", str(path), "branch", "--set-upstream-to", f"origin/{branch}"])
     print("pushed.")
