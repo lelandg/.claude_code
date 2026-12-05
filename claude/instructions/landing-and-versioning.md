@@ -89,8 +89,8 @@ read-only until `--apply`.
    The secret stays in the PR's earlier commits, and the scan checks every
    commit of the PR, so a later commit that removes it never clears the
    check. The PR cannot land until the scan passes on its whole history:
-   close it and open a new PR from a fresh branch off the base, with the
-   change made again without the secret (rewriting the old branch is a
+   close it and open a new PR from a fresh branch off the base, with the change made again without the secret, opened as a draft that
+   becomes ready only once the user confirms the rotation (rewriting the old branch is a
    force-push, which is the user's call). Never a `gitleaks:allow`, a
    suppression file in the PR, or a false-positive mark for a real secret.
 
