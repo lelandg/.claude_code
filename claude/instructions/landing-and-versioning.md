@@ -83,12 +83,16 @@ read-only until `--apply`.
    in. GitGuardian's check then reads "You tagged this GitGuardian alert as a
    false positive" and concludes `skipped`. Say in the PR what each match was
    and why it is not a secret, then land. If you are not sure of any match,
-   ask the user and leave it failing. A real secret is never marked. Set the PR to draft first
-   (`gh pr ready <n> --undo`: neither `land` nor `sweep` merges a draft),
-   then take the secret out and push, and tell the user to rotate it (Security
-   in AGENTS.md, `credentials.md`). The secret stays in the PR's earlier
-   commits, so mark the PR ready (`gh pr ready <n>`) only once they confirm
-   the rotation.
+   ask the user and leave it failing. A real secret is never marked. First tell the user to rotate it
+   (Security in AGENTS.md, `credentials.md`); then set the PR to draft
+   (`gh pr ready <n> --undo`: neither `land` nor `sweep` merges a draft).
+   The secret stays in the PR's earlier commits, and the scan checks every
+   commit of the PR, so a later commit that removes it never clears the
+   check. The PR cannot land until the scan passes on its whole history:
+   close it and open a new PR from a fresh branch off the base, with the
+   change made again without the secret (rewriting the old branch is a
+   force-push, which is the user's call). Never a `gitleaks:allow`, a
+   suppression file in the PR, or a false-positive mark for a real secret.
 
 GitHub's native auto-merge stays off: review findings arrive as comments, not
 checks, and the bump must be the last commit, so it would merge ahead of both.

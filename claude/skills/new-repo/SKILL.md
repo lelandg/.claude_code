@@ -100,9 +100,9 @@ repo's automated reviewers see it.
    - `README.md`: the project's own, with a quick start.
    - `.github/dependabot.yml`: uncomment the ecosystems the project really has.
    - `.greptile/`: delete unless Greptile is enabled for this repo.
-   - `LICENSE`: the template's license is the template's. Keep it while the
-     project may be open-sourced later (section 1); remove it for a project
-     that stays private, or replace it with the one the user names.
+      - `LICENSE`: keep the template's MIT license and its notice in every
+     copy, private or not (the license requires it). Edit only the
+     copyright line, as the template's README directs.
    - `VERSION` and `CHANGELOG.md` arrive holding the template's history. Set
      `VERSION` to `0.0.0` and empty the changelog. This is the one hand edit
      of a version allowed; the lander cuts every later one. If the project

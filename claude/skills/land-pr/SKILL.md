@@ -235,7 +235,9 @@ so waiting for it never ends.
   where no non-advisory reviewer has ever acted. This holds for bot
   authors too: a Dependabot PR skips only the wait for a reviewer that has
   never shown up. If the reviewer is gone for good,
-  `land <ref> --apply --accept-missing-review` says so for that one PR;
+  `land <ref> --apply --accept-missing-review` says so for that one PR (it
+  waives every missing review on the PR, so confirm each other reviewer has
+  reviewed the head first);
   `sweep` never implies it.
 - **A workflow run that exists and has not finished always blocks,** WAITING
   then `FAILING` after 30 minutes. No flag skips it: re-run it. Only the

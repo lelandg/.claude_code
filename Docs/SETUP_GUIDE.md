@@ -233,7 +233,7 @@ Use `${VAR_NAME}` syntax for environment variable references (never hardcode tok
 
 No custom agent ships now. The last one, code-reviewer, retired in November 2026: Claude Code's built-in `/code-review` skill does its job.
 
-**Upgrading an older install?** Re-running the installer adds and updates files but never removes one, so a copy installed before the retirement stays in `~/.claude/agents/code-reviewer.md`. Move it out (keep it if you changed it): `mkdir -p ~/.claude/agents/retired && mv ~/.claude/agents/code-reviewer.md ~/.claude/agents/retired/`.
+**Upgrading an older install?** Re-running the installer adds and updates files but never removes one, so a copy installed before the retirement stays in `~/.claude/agents/code-reviewer.md`. Move it out (keep it if you changed it): `mkdir -p ~/.claude/agents/retired && mv ~/.claude/agents/code-reviewer.md ~/.claude/agents/retired/code-reviewer-$(date +%Y%m%d%H%M%S).md` (a dated name, so an earlier archived copy is never overwritten).
 
 Five others (software-engineer, performance-optimizer, documentation-specialist, research-assistant, test-generator) were retired in August 2026 — Claude Code's own general-purpose agent had caught up with them, and a thin wrapper that only restates the default is worse than no wrapper, because it looks like it adds something. `claude/agents/README.md` has the reasoning.
 

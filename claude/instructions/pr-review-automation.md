@@ -152,7 +152,9 @@ and they differ by vendor:
   stays off the lists: wait for it by hand where it owes a review. In a repo
 where it reviews only on open, the lander still waits for it on every later
 head: land there with `land <ref> --apply --accept-missing-review` and say
-in the PR body that it reviews only on open.
+in the PR body that it reviews only on open. The flag covers every missing
+review on the PR, not one reviewer, so first confirm that every other
+reviewer it owes has reviewed the head.
 - **Does its check passing mean "no findings"?** Usually not — it means the
   review ran. Findings arrive as inline comments while the summary body stays
   empty, so the check is green and the conversation tab looks clear with a
