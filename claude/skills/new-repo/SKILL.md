@@ -22,8 +22,10 @@ part so none of it is skipped. Rules it implements: rules 5 and 6 under
   login), `NEW_REPO_ROOT` (where clones go; default: the current directory),
   `NEW_REPO_CHECKS` (comma-separated required checks; default: the template's
   security workflow jobs), `NEW_REPO_TEMPLATE_SHA` (pin the template commit
-  you reviewed: `create` refuses when the template has moved, because its
-  files land on the default branch without a review). If you use your own
+  you reviewed, because its files land on the default branch without a
+  review: `create` then builds exactly that commit's content locally, checks
+  it, and only then creates an empty repository and pushes it; a template
+  that has moved on is reported, never used). If you use your own
   template, set
   `NEW_REPO_CHECKS` to its job names, or the ruleset requires checks that
   never run.

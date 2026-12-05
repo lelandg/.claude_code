@@ -19,7 +19,7 @@ gitleaks runs with --redact.
 Configuration (environment variables, all optional):
   NEW_REPO_TEMPLATE  template repository, OWNER/NAME
                      (default: Chameleon-Labs-LLC/secure-repo-template, a public one)
-  NEW_REPO_TEMPLATE_SHA  the template commit you reviewed; create refuses on drift
+  NEW_REPO_TEMPLATE_SHA  the template commit you reviewed; create pushes exactly its content
   NEW_REPO_OWNER     owner for a bare NAME (default: the `gh` login)
   NEW_REPO_ROOT      folder new clones go under (default: the current directory);
                      --kind site clones under its Web/ subfolder
@@ -243,13 +243,19 @@ def cmd_create(a):
     c, sha = gh("api", f"repos/{TEMPLATE}/commits/HEAD", "--jq", ".sha")
     if c != 0:
         sys.exit(f"cannot read the template: {sha}")
+    sha = sha.strip().lower()
     # The template's files land on the default branch unreviewed, so pin what you trust.
+    # A pinned create never uses `gh repo create --template` (which copies whatever HEAD
+    # is at that moment): it builds the pinned commit's content locally, checks it, and
+    # only then creates an empty repository and pushes exactly that content.
     pinned = os.environ.get("NEW_REPO_TEMPLATE_SHA", "").strip().lower()
-    if pinned and sha.strip().lower() != pinned:
-        sys.exit(f"refused: {TEMPLATE} is at {sha[:12]}, not the pinned NEW_REPO_TEMPLATE_SHA "
-                 f"{pinned[:12]}. Review the template's new commits, then update the pin.")
-    print(f"create {repo} ({vis}) from {TEMPLATE}@{sha[:7]}"
-          + ("" if pinned else " (unpinned: set NEW_REPO_TEMPLATE_SHA to pin it)"))
+    if pinned:
+        print(f"create {repo} ({vis}) from {TEMPLATE}@{pinned[:12]} (pinned)"
+              + ("" if sha == pinned else f"; the template has moved on to {sha[:12]}: "
+                 "review its new commits before updating the pin"))
+    else:
+        print(f"create {repo} ({vis}) from {TEMPLATE}@{sha[:7]} "
+              "(unpinned: set NEW_REPO_TEMPLATE_SHA to pin it)")
     print(f"  clone to {dest}")
     print("  then: Dependabot alerts + security updates, private vulnerability reporting,")
     print(f"        label no-ai-review, branch ruleset (PR + {len(CHECKS)} checks, admin bypass)")
@@ -257,24 +263,71 @@ def cmd_create(a):
         print("dry run. Add --apply to do it.")
         sys.exit(10)
     parent.mkdir(parents=True, exist_ok=True)  # e.g. Web/ under a fresh root
-    c, t = run(["gh", "repo", "create", repo, f"--{vis}", "--template", TEMPLATE, "--clone"], cwd=str(parent))
-    if c != 0:
-        sys.exit(f"gh repo create failed:\n{t}")
-    print("created and cloned.")
     if pinned:
-        # `gh repo create --template` copies the template's HEAD at that moment, which can
-        # differ from the commit checked above. Compare the content (tree) actually received.
-        c, want = gh("api", f"repos/{TEMPLATE}/git/commits/{pinned}", "--jq", ".tree.sha")
-        c2, got = run(["git", "-C", str(dest), "rev-parse", "HEAD^{tree}"])
-        if c != 0 or c2 != 0 or want.strip() != got.strip():
-            sys.exit(f"refused: {repo} was created, but its content is not the pinned template "
-                     f"commit {pinned[:12]} (the template moved during creation). Do not use it: "
-                     f"ask the user to delete {repo} and the clone at {dest}, then run create again.")
-        print(f"  content  matches pinned template {pinned[:12]}")
+        create_from_pin(repo, vis, dest, pinned)
+    else:
+        c, t = run(["gh", "repo", "create", repo, f"--{vis}", "--template", TEMPLATE, "--clone"],
+                   cwd=str(parent))
+        if c != 0:
+            sys.exit(f"gh repo create failed:\n{t}")
+        print("created and cloned.")
     c, t = run(["git", "-C", str(dest), "config", "--get", "core.hooksPath"])
     print(f"  hook     core.hooksPath = {t or '(unset: the secret hook will NOT run here; run Scripts/githooks/install.sh)'}")
     report_settings(repo, with_ruleset=True)
     print(f"\nNext (SKILL.md, 'After create'): branch in {dest}, do the setup PR, then the project's code as a PR.")
+
+
+def create_from_pin(repo: str, vis: str, dest: Path, pinned: str):
+    """Make dest hold exactly the pinned template content, then create and push.
+
+    Nothing reaches GitHub until the fetched commit's tree matches the pin's tree:
+    a fetch that brings anything else refuses before the repository exists.
+    """
+    g = ["git", "-C", str(dest)]
+    c, want = gh("api", f"repos/{TEMPLATE}/git/commits/{pinned}", "--jq", ".tree.sha")
+    if c != 0:
+        sys.exit(f"refused: cannot read the pinned commit {pinned[:12]} of {TEMPLATE}: {want}")
+    dest.mkdir(parents=True)
+    for cmd in (["git", "init", "-q", "-b", "main", str(dest)],
+                g + ["fetch", "-q", "--depth", "1", f"https://github.com/{TEMPLATE}.git", pinned]):
+        c, t = run(cmd)
+        if c != 0:
+            sys.exit(f"refused: {' '.join(cmd[:4])} failed, nothing was created on GitHub:\n{t}")
+    c, got = run(g + ["rev-parse", "FETCH_HEAD^{tree}"])
+    if c != 0 or got.strip() != want.strip():
+        sys.exit(f"refused: the fetched template content is not the pinned commit {pinned[:12]}; "
+                 "nothing was created on GitHub.")
+    # One fresh commit holding the pinned tree, like GitHub's own template copy.
+    c, commit = run(g + ["commit-tree", got.strip(), "-m", f"Initial commit from {TEMPLATE}@{pinned[:12]}"])
+    if c != 0:
+        sys.exit(f"refused: could not commit the template content (is git user.name/email set?):\n{commit}")
+    c, t = run(g + ["reset", "-q", "--hard", commit.strip()])
+    if c != 0:
+        sys.exit(f"refused: could not check out the template content:\n{t}")
+    print(f"  content  pinned template {pinned[:12]} built locally")
+    c, t = run(["gh", "repo", "create", repo, f"--{vis}"])
+    if c != 0:
+        sys.exit(f"gh repo create failed:\n{t}")
+    run(g + ["remote", "add", "origin", f"https://github.com/{repo}.git"])
+    require_push_urls(dest, repo)
+    c, t = run(g + ["push", "-q", "-u", "origin", "main"])
+    if c != 0:
+        sys.exit(f"git push failed ({repo} exists and is empty; {dest} holds the content):\n{t}")
+    print("created and pushed.")
+
+
+def require_push_urls(path: Path, repo: str):
+    """Exit unless every URL a push to origin would use is github.com/<repo>.
+
+    `get-url --push --all` applies pushurl and insteadOf / pushInsteadOf rewrites.
+    A refused URL is shown with any credential redacted.
+    """
+    c, urls = run(["git", "-C", str(path), "remote", "get-url", "--push", "--all", "origin"])
+    urls = [u.strip() for u in urls.splitlines() if u.strip()] if c == 0 else []
+    if not urls or not all(origin_is(u, repo) for u in urls):
+        shown = ", ".join(redact_url(u) for u in urls) or "missing"
+        sys.exit(f"refused: every push URL of origin must be {repo}; they are {shown}. "
+                 "Nothing was pushed.")
 
 
 def find_gitleaks():
@@ -299,14 +352,7 @@ def cmd_adopt(a):
     c, remotes = run(["git", "-C", str(path), "remote"])
     if a.resume:
         # Finish an adopt whose push failed: origin exists and must be this repo.
-        # Check every URL a push would actually use: push URLs (pushurl) and
-        # insteadOf / pushInsteadOf rewrites, which `get-url --push --all` applies.
-        c, urls = run(["git", "-C", str(path), "remote", "get-url", "--push", "--all", "origin"])
-        urls = [u.strip() for u in urls.splitlines() if u.strip()] if c == 0 else []
-        if not urls or not all(origin_is(u, repo) for u in urls):
-            shown = ", ".join(redact_url(u) for u in urls) or "missing"
-            sys.exit(f"refused: --resume needs every push URL of origin to be {repo}; "
-                     f"they are {shown}.")
+        require_push_urls(path, repo)
     elif remotes.strip():
         sys.exit(f"refused: {path} already has a remote ({', '.join(remotes.split())}). "
                  "If an earlier adopt failed while pushing, run it again with --resume.")
@@ -325,6 +371,8 @@ def cmd_adopt(a):
         c, t = run(["gh", "repo", "create", repo, f"--{vis}", "--source", str(path), "--remote", "origin"])
         if c != 0:
             sys.exit(f"gh repo create failed:\n{t}")
+        # The new origin can still be rewritten by insteadOf config: check where a push goes.
+        require_push_urls(path, repo)
     # Push exactly the objects that were scanned, never refs re-resolved after the scan.
     c, t = run(["git", "-C", str(path), "push", "origin", *[f"{sha}:{ref}" for sha, ref in refs]])
     if c != 0:

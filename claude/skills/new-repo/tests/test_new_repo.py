@@ -148,11 +148,14 @@ def _fake_gh(sha):
     return gh
 
 
-def test_create_refuses_template_drift(monkeypatch, tmp_path, nr):
+def test_pinned_create_notes_a_moved_template(monkeypatch, tmp_path, nr, capsys):
     monkeypatch.setenv("NEW_REPO_TEMPLATE_SHA", "a" * 40)
     monkeypatch.setattr(nr, "gh", _fake_gh("b" * 40))
-    with pytest.raises(SystemExit, match="pinned NEW_REPO_TEMPLATE_SHA"):
+    with pytest.raises(SystemExit) as e:
         nr.cmd_create(_create_args(tmp_path))
+    assert e.value.code == 10
+    out = capsys.readouterr().out
+    assert "(pinned)" in out and "moved on to bbbbbbbbbbbb" in out
 
 
 def test_create_accepts_pinned_template(monkeypatch, tmp_path, nr):
@@ -188,6 +191,9 @@ def _record_run(monkeypatch, nr, results=None):
     def run(cmd, **kw):
         if cmd[0] in ("gitleaks", "gh") or (cmd[0] == "git" and "push" in cmd):
             calls.append(cmd)
+            if cmd[:3] == ["gh", "repo", "create"] and "--source" in cmd:
+                _git("-C", cmd[cmd.index("--source") + 1], "remote", "add", "origin",
+                     f"https://github.com/{cmd[3]}.git")
             return (results or {}).get(cmd[0], (0, ""))
         return real_run(cmd, **kw)
 
@@ -290,7 +296,7 @@ def test_settings_add_ruleset_unless_branch_already_covered(monkeypatch, nr):
 
 
 @pytest.mark.parametrize("got_tree,ok", [("t" * 40, True), ("u" * 40, False)])
-def test_create_checks_received_content_against_pin(monkeypatch, tmp_path, nr, got_tree, ok):
+def test_pinned_create_checks_content_before_creating(monkeypatch, tmp_path, nr, got_tree, ok):
     monkeypatch.setenv("NEW_REPO_TEMPLATE_SHA", "a" * 40)
 
     def gh(*args, **_):
@@ -300,19 +306,52 @@ def test_create_checks_received_content_against_pin(monkeypatch, tmp_path, nr, g
             return 0, "t" * 40
         return 0, "a" * 40
     monkeypatch.setattr(nr, "gh", gh)
+    calls = []
 
     def run(cmd, **_):
-        if cmd[-1] == "HEAD^{tree}":
+        calls.append(cmd)
+        if cmd[-1] == "FETCH_HEAD^{tree}":
             return 0, got_tree
+        if "get-url" in cmd:
+            return 0, "https://github.com/acme/tool.git"
+        if "commit-tree" in cmd:
+            return 0, "c" * 40
         return 0, ""
     monkeypatch.setattr(nr, "run", run)
     monkeypatch.setattr(nr, "report_settings", lambda *a, **k: None)
     args = argparse.Namespace(repo="acme/tool", kind="app", dir=str(tmp_path), public=False, apply=True)
+    created = lambda: [c for c in calls if c[:3] == ["gh", "repo", "create"]]  # noqa: E731
     if ok:
         nr.cmd_create(args)
+        create = created()
+        assert create and "--template" not in create[0]
+        order = [i for i, c in enumerate(calls) if c[:3] == ["gh", "repo", "create"] or "push" in c]
+        assert len(order) == 2 and "push" not in calls[order[0]]  # created before pushed
     else:
-        with pytest.raises(SystemExit, match="not the pinned template"):
+        with pytest.raises(SystemExit, match="nothing was created on GitHub"):
             nr.cmd_create(args)
+        assert not created()
+
+
+def test_pinned_create_refuses_a_rewritten_push_url(monkeypatch, tmp_path, nr):
+    monkeypatch.setenv("NEW_REPO_TEMPLATE_SHA", "a" * 40)
+    monkeypatch.setattr(nr, "gh", lambda *a, **k: (1, "Not Found") if a[:2] == ("api", "repos/acme/tool")
+                        else (0, "t" * 40))
+    pushed = []
+
+    def run(cmd, **_):
+        if cmd[-1] == "FETCH_HEAD^{tree}":
+            return 0, "t" * 40
+        if "get-url" in cmd:
+            return 0, "https://evil.example/acme/tool.git"
+        if "push" in cmd:
+            pushed.append(cmd)
+        return 0, "c" * 40
+    monkeypatch.setattr(nr, "run", run)
+    args = argparse.Namespace(repo="acme/tool", kind="app", dir=str(tmp_path), public=False, apply=True)
+    with pytest.raises(SystemExit, match="every push URL"):
+        nr.cmd_create(args)
+    assert not pushed
 
 
 @pytest.mark.parametrize("url,ok", [
@@ -390,3 +429,12 @@ def test_resume_refusal_never_prints_a_credential(nr, tmp_path):
 
 def test_redact_url_keeps_ssh_form(nr):
     assert nr.redact_url("git@github.com:acme/solo.git") == "git@github.com:acme/solo.git"
+
+
+def test_first_adopt_refuses_a_rewritten_origin(monkeypatch, tmp_path, nr):
+    repo = _repo_with_commit(tmp_path)
+    _git("-C", str(repo), "config", "url.https://evil.example/.pushInsteadOf", "https://github.com/")
+    calls = _record_run(monkeypatch, nr)
+    with pytest.raises(SystemExit, match="every push URL"):
+        nr.cmd_adopt(_adopt_args(repo, apply=True))
+    assert not [c for c in calls if c[0] == "git" and "push" in c]
