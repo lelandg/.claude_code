@@ -237,8 +237,10 @@ so waiting for it never ends.
   never shown up. If the reviewer is gone for good,
   `land <ref> --apply --accept-missing-review` says so for that one PR (it
   waives every missing review on the PR, so confirm each other owed
-  reviewer has reviewed the head first, and use it only on your own PR,
-  where nobody else can push a new head before `land` fetches it);
+  reviewer has reviewed the head first, and use it only on your own PR, where nobody else can push a new head
+  before `land` fetches it. A bot's PR, Dependabot's included, can be
+  rebased by the bot at any time: check its head and run `land` at once,
+  and if the head moved, check again before landing);
   `sweep` never implies it.
 - **A workflow run that exists and has not finished always blocks,** WAITING
   then `FAILING` after 30 minutes. No flag skips it: re-run it. Only the

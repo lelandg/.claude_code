@@ -156,7 +156,8 @@ in the PR body that it reviews only on open. The flag covers every missing
 review on the PR, not one reviewer, so first confirm that every other
 owed reviewer (not an advisory one) has reviewed the head. Use it only on
 your own PR, where nobody else pushes: the waiver covers whatever head
-`land` fetches, not only the one you checked.
+`land` fetches, not only the one you checked. A bot can rebase its own
+PR at any time, so on a bot's PR check the head and run `land` at once.
 - **Does its check passing mean "no findings"?** Usually not — it means the
   review ran. Findings arrive as inline comments while the summary body stays
   empty, so the check is green and the conversation tab looks clear with a
