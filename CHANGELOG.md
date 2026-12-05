@@ -3,6 +3,14 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.21.0] - 2026-12-05
+
+- New `new-repo` skill: create or adopt repositories the secure way (private, from a template, settings applied, code through a PR), configurable with `NEW_REPO_*` variables.
+- Runbook writing rules: one step per command group, combined commands, full console URLs.
+- Landing rule 9: mark secret-scanner false positives, never real secrets.
+- Advisory reviewers documented.
+- Removed the retired `code-reviewer` agent; the built-in `/code-review` skill replaces it.
+
 ## [0.20.0] - 2026-12-03
 
 - An `Adversarial review:` line counts only for the head commit it names; a push after the review sends the PR back to `REVIEW`.
