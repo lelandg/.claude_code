@@ -176,7 +176,9 @@ def report_settings(repo: str, with_ruleset: bool):
 def ruleset_covers(rules_json: str):
     """(ok, detail) for the JSON of GET repos/{repo}/rules/branches/{branch}.
 
-    ok only when a pull request is required and every required check is configured.
+    ok only when a pull request is required and every required check is configured to
+    come from GitHub Actions: a rule with no integration_id, or another one, lets any
+    source that posts a status of that name satisfy it, so it does not count.
     """
     try:
         rules = json.loads(rules_json or "[]")
@@ -184,13 +186,14 @@ def ruleset_covers(rules_json: str):
         return False, "could not read the branch rules"
     types = {r.get("type") for r in rules}
     have = {c.get("context") for r in rules if r.get("type") == "required_status_checks"
-            for c in (r.get("parameters") or {}).get("required_status_checks", [])}
+            for c in (r.get("parameters") or {}).get("required_status_checks", [])
+            if c.get("integration_id") == ACTIONS_APP}
     missing = []
     if "pull_request" not in types:
         missing.append("no pull request rule")
     lacking = [c for c in CHECKS if c not in have]
     if lacking:
-        missing.append("checks not required: " + ", ".join(lacking))
+        missing.append("checks not required from GitHub Actions: " + ", ".join(lacking))
     return not missing, "; ".join(missing)
 
 
@@ -310,9 +313,11 @@ def create_from_pin(repo: str, vis: str, dest: Path, pinned: str):
         sys.exit(f"gh repo create failed:\n{t}")
     run(g + ["remote", "add", "origin", origin_url(repo)])
     require_push_urls(dest, repo)
-    c, t = run(g + ["push", "-q", "-u", "origin", "main"])
+    # Push the recorded commit, not whatever `main` names by then.
+    c, t = run(g + ["push", "-q", "origin", f"{commit.strip()}:refs/heads/main"])
     if c != 0:
         sys.exit(f"git push failed ({repo} exists and is empty; {dest} holds the content):\n{t}")
+    run(g + ["branch", "-q", "--set-upstream-to=origin/main", "main"])
     print("created and pushed.")
 
 
@@ -408,12 +413,30 @@ def origin_is(url: str, repo: str) -> bool:
 
 
 def snapshot_refs(path: Path):
-    """[(object id, ref name)] for every local branch and tag, read once."""
-    c, t = run(["git", "-C", str(path), "for-each-ref", "--format=%(objectname) %(refname)",
+    """[(object id, ref name)] for every local branch and tag, read once.
+
+    Refuses a ref that does not lead to a commit (a tag on a blob or tree): the history
+    scan starts from commits only, so it would push an object nobody scanned.
+    """
+    c, t = run(["git", "-C", str(path), "for-each-ref",
+                "--format=%(objectname) %(objecttype) %(*objecttype) %(refname)",
                 "refs/heads", "refs/tags"])
     if c != 0:
         sys.exit(f"refused: cannot list the refs of {path}:\n{t}")
-    return [tuple(ln.split(" ", 1)) for ln in t.splitlines() if ln.strip()]
+    refs, bad = [], []
+    for ln in t.splitlines():
+        if not ln.strip():
+            continue
+        oid, kind, peeled, name = ln.split(" ", 3)
+        target = peeled or kind  # an annotated tag peels to its target's type
+        if target != "commit":
+            bad.append(f"{name} ({target})")
+        refs.append((oid, name))
+    if bad:
+        sys.exit("refused: these refs do not point at a commit, so the history scan would "
+                 "not cover what they publish: " + ", ".join(bad) + ". Remove them or "
+                 "point them at a commit, then run adopt again.")
+    return refs
 
 
 def scan_refs(path: Path, refs):

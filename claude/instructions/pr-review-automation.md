@@ -33,7 +33,8 @@ says how, and what to do when no council member can run.
 2. After opening the PR, wait for each automated reviewer the repo names. A
    review normally arrives in 2-5 minutes. An **advisory** reviewer (below)
    that has posted nothing after 10 minutes is not waited for: say in the PR
-   body that it did not review this PR and go on. A reviewer that re-reviews
+   body that it did not review this PR and go on. A check run of its that is
+   still pending does hold the lander: wait for it to finish, or re-run it. A reviewer that re-reviews
    pushes and has not reviewed is reported as pending (step 8). Autofix is conditional and can create a separate
    draft PR without adding a comment or changing the original PR head.
 3. To find review and autofix results, inspect all of these locations:
@@ -148,7 +149,10 @@ and they differ by vendor:
   are machine-wide (one config file covers every repo you land from that
   machine), so add a reviewer only if it is advisory in **all** of them. One
   that reviews only on open in one repo but re-reviews pushes in another
-  stays off the lists: wait for it by hand where it owes a review.
+  stays off the lists: wait for it by hand where it owes a review. In a repo
+where it reviews only on open, the lander still waits for it on every later
+head: land there with `land <ref> --apply --accept-missing-review` and say
+in the PR body that it reviews only on open.
 - **Does its check passing mean "no findings"?** Usually not — it means the
   review ran. Findings arrive as inline comments while the summary body stays
   empty, so the check is green and the conversation tab looks clear with a

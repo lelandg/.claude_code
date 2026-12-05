@@ -97,6 +97,9 @@ def test_run_missing_cwd_is_not_reported_as_missing_tool(nr, tmp_path):
     assert code == 1 and "folder not found" in out and "not found" != out
 
 
+ID = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+
+
 def _git(*args):
     subprocess.run(["git", *args], check=True, capture_output=True)
 
@@ -111,13 +114,14 @@ def test_adopt_refuses_a_subfolder_of_a_repo(nr, tmp_path):
         nr.cmd_adopt(args)
 
 
-def _rules(pr=True, checks=None):
+def _rules(pr=True, checks=None, app=15368):
     rules = [{"type": "deletion"}]
     if pr:
         rules.append({"type": "pull_request", "parameters": {}})
     if checks is not None:
+        entry = (lambda c: {"context": c}) if app is None else             (lambda c: {"context": c, "integration_id": app})
         rules.append({"type": "required_status_checks", "parameters": {
-            "required_status_checks": [{"context": c} for c in checks]}})
+            "required_status_checks": [entry(c) for c in checks]}})
     return json.dumps(rules)
 
 
@@ -128,12 +132,18 @@ def test_ruleset_covers_full_protection(nr):
 @pytest.mark.parametrize("rules,needle", [
     ("[]", "no pull request rule"),
     (_rules(pr=False, checks=["gitleaks"]), "no pull request rule"),
-    (_rules(checks=["gitleaks"]), "checks not required: osv-scanner"),
+    (_rules(checks=["gitleaks"]), "checks not required from GitHub Actions: osv-scanner"),
     ("not json", "could not read"),
 ])
 def test_ruleset_covers_refuses_partial(nr, rules, needle):
     ok, detail = nr.ruleset_covers(rules)
     assert not ok and needle in detail
+
+
+@pytest.mark.parametrize("app", [None, 12345])
+def test_ruleset_covers_needs_the_actions_integration(nr, app):
+    ok, detail = nr.ruleset_covers(_rules(checks=nr.CHECKS, app=app))
+    assert not ok and "gitleaks" in detail
 
 
 def _create_args(tmp_path):
@@ -224,6 +234,22 @@ def test_adopt_pushes_scanned_objects_by_refspec(monkeypatch, tmp_path, nr):
     refs = nr.snapshot_refs(repo)
     assert {f"{sha}:{ref}" for sha, ref in refs} <= set(push)
     assert "--all" not in push and "--tags" not in push
+
+
+@pytest.mark.parametrize("annotated", [False, True])
+def test_adopt_refuses_a_tag_on_a_blob(nr, tmp_path, annotated):
+    repo = _repo_with_commit(tmp_path)
+    blob = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+                          input="secret", capture_output=True, text=True).stdout.strip()
+    _git("-C", str(repo), *ID, "tag", *(["-a", "-m", "x"] if annotated else []), "loose", blob)
+    with pytest.raises(SystemExit, match="refs/tags/loose"):
+        nr.snapshot_refs(repo)
+
+
+def test_snapshot_accepts_an_annotated_tag_on_a_commit(nr, tmp_path):
+    repo = _repo_with_commit(tmp_path)
+    _git("-C", str(repo), *ID, "tag", "-a", "-m", "v", "rel")
+    assert {ref for _, ref in nr.snapshot_refs(repo)} >= {"refs/tags/rel"}
 
 
 def test_adopt_with_remote_points_at_resume(nr, tmp_path):

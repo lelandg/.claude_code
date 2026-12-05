@@ -34,7 +34,8 @@ every runbook faster for anyone.) Two rules follow:
   5.1 rejects it, so where the user may run 5.1 write `a; if ($?) { b }`,
   and single-quote that `--step` value in Bash or PowerShell: in double
   quotes they expand `$?` when you run `runbook add`, so the stored step
-  holds `if (0)`. From cmd.exe use double quotes (cmd does not expand `$?`,
+  holds `if (0)`. A single quote inside that value is written `'\''` in
+  Bash and `''` in PowerShell. From cmd.exe use double quotes (cmd does not expand `$?`,
   and single quotes do not protect the `|` separators there). Inside such a
   step, put literal strings in single quotes (`git commit -m 'Fix bug'`),
   which PowerShell accepts and cmd passes through untouched; single quotes
@@ -63,7 +64,7 @@ copy and open as it stands, in
 the step, the `verify` text and every agent note. Never a bare
 `s3://bucket/prefix` or "S3 logs/2026/11/": write
 `https://us-east-1.console.aws.amazon.com/s3/buckets/<bucket>?region=us-east-1&prefix=<prefix>`
-(region of the bucket), and the same for Lambda, DNS, GitHub, mail searches
+(region of the bucket; URL-encode the prefix, so `a&b/` is `a%26b%2F`), and the same for Lambda, DNS, GitHub, mail searches
 and so on.
 
 ## Writing the steps

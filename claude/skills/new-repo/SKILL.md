@@ -89,7 +89,9 @@ theirs).
 The creating push holds the template only. Everything else is a PR, so the
 repo's automated reviewers see it.
 
-1. **Setup PR.** Branch from `origin/main`. Open it without the
+1. **Setup PR.** Branch from the repository's default branch
+   (`gh repo view OWNER/NAME --json defaultBranchRef`), not a hardcoded
+   `origin/main`: a template's clone keeps the template's branch name. Open it without the
    `no-ai-review` label, so the automated reviewers review it. It contains:
    - `.github/CODEOWNERS` from section 7.2 of `docs/agent-guide.md`, with the
      owner's login.
@@ -98,8 +100,9 @@ repo's automated reviewers see it.
    - `README.md`: the project's own, with a quick start.
    - `.github/dependabot.yml`: uncomment the ecosystems the project really has.
    - `.greptile/`: delete unless Greptile is enabled for this repo.
-   - `LICENSE`: the template's license is the template's. Remove it for a
-     private project, or replace it with the one the user names.
+   - `LICENSE`: the template's license is the template's. Keep it while the
+     project may be open-sourced later (section 1); remove it for a project
+     that stays private, or replace it with the one the user names.
    - `VERSION` and `CHANGELOG.md` arrive holding the template's history. Set
      `VERSION` to `0.0.0` and empty the changelog. This is the one hand edit
      of a version allowed; the lander cuts every later one. If the project
