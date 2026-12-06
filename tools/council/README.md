@@ -147,7 +147,8 @@ python -m pytest -q tools/council/tests
   is the runner's, not the repository's. If the head commit tracks a root
   entry of that name (in any case), it is left out of the snapshot before the
   material is written, so a change cannot plant its own "trusted" rule
-  copies; the members see it in the diff, and `summary.md` says so.
+  copies; the prompt tells the members, they see it in the diff, and
+  `summary.md` says so.
 
 Each member runs with its CLI's read-only mode: Codex `-s read-only` with no
 MCP servers; agy `--mode plan --sandbox`; Copilot with only the read tool

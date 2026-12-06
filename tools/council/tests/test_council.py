@@ -300,6 +300,8 @@ def test_the_change_cannot_supply_the_reserved_material_folder(cfg_file, repo, t
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert summary["change"]["snapshot_reserved_removed"] == [".Council-Review"]
     assert ".Council-Review/" in (out / "summary.md").read_text(encoding="utf-8")
+    # The members are told before they decide, not only the operator afterwards.
+    assert "root entry named .Council-Review" in (out / "prompt.md").read_text(encoding="utf-8")
 
 
 def test_project_overlay_cannot_define_members(cfg_file, repo):
