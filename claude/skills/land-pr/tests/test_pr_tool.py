@@ -2098,6 +2098,41 @@ def test_cmd_coderabbit_reads_the_whole_account_even_with_repo(monkeypatch, caps
     assert seen == [("acme", None)]
 
 
+def test_coderabbit_notes_fail_closed(monkeypatch):
+    # A failed read or a truncated list must never come back as "no notes",
+    # which the caller prints as "review available".
+    monkeypatch.setattr(pt, "datetime", _FrozenClock)
+    one = json.dumps([{"repository": {"nameWithOwner": "acme/a"}, "number": 9}])
+
+    def failing(*args, check=True):
+        if args[:2] == ("search", "prs"):
+            return one
+        assert check, "comment reads must raise on failure"
+        raise pt.ToolError("gh api: HTTP 502")
+
+    monkeypatch.setattr(pt, "gh", failing)
+    with pytest.raises(pt.ToolError):
+        pt._coderabbit_notes("acme", None)
+
+    full = json.dumps([{"repository": {"nameWithOwner": "acme/a"}, "number": i}
+                       for i in range(pt.CR_MAX_PRS)])
+    monkeypatch.setattr(pt, "gh", lambda *a, check=True: full)
+    with pytest.raises(pt.ToolError, match="cannot see them all"):
+        pt._coderabbit_notes("acme", None)
+
+    monkeypatch.setattr(pt, "gh", lambda *a, check=True:
+                        one if a[:2] == ("search", "prs") else "{not json")
+    with pytest.raises(pt.ToolError, match="unreadable"):
+        pt._coderabbit_notes("acme", None)
+
+
+def test_coderabbit_limit_counts_a_review_stamped_after_now():
+    note = _cr_note(5, NOW - timedelta(hours=3), allowance=1)
+    ahead = _cr_walkthrough(NOW + timedelta(seconds=20))
+    lim = pt.coderabbit_limit("acme", [("acme/a#1", note), ("acme/a#2", ahead)], NOW)
+    assert lim.recent == 1 and lim.waiting(NOW) and lim.estimated
+
+
 # ---- a rate-limited head is owed its review -------------------------------
 
 def _limited_node(title, pushed):
@@ -2140,6 +2175,20 @@ def test_a_review_of_the_head_outranks_a_rate_limit_title():
         {"author": {"login": "coderabbitai"}, "commit": {"oid": "a1"},
          "body": "Actionable comments posted: 0"})
     assert pt.classify(_pr(node), NOW, ME).state == "READY"
+
+
+def test_an_advisory_review_does_not_stand_in_for_a_rate_limited_reviewer():
+    # GrepTile reviewed the PR's first commit; CodeRabbit was rate limited on
+    # it. GrepTile's review counts as "reviewed" where no owed reviewer has
+    # acted, and CodeRabbit never acted: without the hold this is READY.
+    node = _limited_node("Review rate limited", NOW - timedelta(hours=2))
+    node["pullRequest"]["reviews"]["nodes"].append(
+        {"author": {"login": "greptile-apps"}, "commit": {"oid": "a1"},
+         "body": "Reviewed 3 files."})
+    pr = _pr(node)
+    assert pr.reviewed_head and pr.limited_reviewers == ["CodeRabbit"]
+    assert pt.classify(pr, NOW, ME).state == "FAILING"
+    assert pt.classify(pr, NOW, ME, accept_missing=True).state == "FAILING"
 
 
 def test_an_advisory_reviewer_is_never_owed_after_a_rate_limit():

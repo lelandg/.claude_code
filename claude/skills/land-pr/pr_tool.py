@@ -136,6 +136,9 @@ CR_WINDOW_MIN = 60
 # against the hour, and the last limit note in this span is the only public
 # statement of the account's current allowance.
 CR_LOOKBACK_HOURS = 24
+# The most pull requests one `coderabbit` run reads (one page of search
+# results). At that many it refuses instead of answering from a part.
+CR_MAX_PRS = 100
 
 # Commits the lander itself adds. They carry no new code to review, so review
 # evidence on the last commit before them still counts for the head.
@@ -919,6 +922,17 @@ def head_facts(n: dict, commits: list[dict],
             is_owed_check(name) and b == "pass"
             for c in tail if c.get("oid") in covered for name, b in buckets(c))
 
+    # Has a reviewer that is OWED a review (not an advisory one) reviewed the
+    # head? `reviewed` above can be an advisory reviewer standing in where no
+    # owed one has acted; a rate-limited owed reviewer is not "has not acted".
+    owed_reviewed = any((r.get("commit") or {}).get("oid") in covered
+                        for r in owed_written) or any(
+        is_owed_check(name) and b == "pass" for name, b in head_checks) or any(
+        is_owed_check(name) and b == "pass"
+        for c in tail if c.get("oid") in covered for name, b in buckets(c))
+    if commits and commits[-1].get("oid") != (n.get("headRefOid") or ""):
+        owed_reviewed = False
+
     expected: list[str] = []
     if not (mechanical_head and reviewed):
         for c in tail[:-1]:
@@ -927,6 +941,7 @@ def head_facts(n: dict, commits: list[dict],
                     expected.append(name)
 
     return {"pushed": pushed, "expected": expected, "reviewed": reviewed,
+            "owed_reviewed": owed_reviewed,
             "running": running, "active": active, "reviewers": reviewers,
             "review_clock": _when(commits[i]["committedDate"])
             if mechanical_head else pushed,
@@ -1010,7 +1025,9 @@ def pr_from_node(repo: str, repo_node: dict,
         reviewed_head=head["reviewed"], reviewer_active=head["active"],
         active_reviewers=list(head.get("reviewers") or []),
         expected_checks=head["expected"],
-        limited_reviewers=limited_checks(rollup),
+        # Rate limited AND still owed: once the owed reviewer's own review
+        # covers the head, a stale "rate limited" title means nothing.
+        limited_reviewers=[] if head["owed_reviewed"] else limited_checks(rollup),
         running_workflows=head["running"], unverifiable=unverifiable,
         merge_commit=(n.get("mergeCommit") or {}).get("oid"),
         methods=methods or ["merge"],
@@ -1313,11 +1330,12 @@ def classify(pr: PR, now: datetime, trusted: set[str],
                            f"line names {', '.join(n[:9] for n in named)}, not "
                            f"this head ({head}): review the commits since")
     since_review = (now - pr.review_clock).total_seconds() / 60
-    if not pr.reviewed_head and pr.limited_reviewers:
+    if pr.limited_reviewers:
         # The reviewer was over its allowance when this head arrived. That is
         # not "this repo has no reviewer" (the grace below) and not a reviewer
         # that is gone (--accept-missing-review): the review is owed, and it
-        # is available again within the hour. Never READY by waiting alone.
+        # is available again within the hour. Never READY by waiting alone,
+        # and an advisory reviewer's review of the head does not stand in.
         names = ", ".join(pr.limited_reviewers)
         return verdict("WAITING" if since_review < MISSING_CHECK_MIN else "FAILING",
                        f"{names} was rate limited on this head and has not "
@@ -2625,7 +2643,9 @@ def coderabbit_limit(account: str, notes: list[tuple[str, dict]],
     if now is None:
         return limit
     window = timedelta(minutes=CR_WINDOW_MIN)
-    recent = sorted(r for r in reviews if now - window < r[0] <= now)
+    # No upper bound: a review stamped after `now` (it finished while the
+    # comments were being read, or the clocks differ) has spent a slot too.
+    recent = sorted(r for r in reviews if r[0] > now - window)
     limit.recent = len(recent)
     if limit.allowance and len(recent) >= limit.allowance and not limit.waiting(now):
         # The oldest review still inside the allowance frees the next slot.
@@ -2642,22 +2662,34 @@ def _coderabbit_notes(account: str, repo: str | None) -> list[tuple[str, dict]]:
              ).strftime("%Y-%m-%dT%H:%M:%SZ")
     scope = ["--repo", repo] if repo else ["--owner", account]
     found = json.loads(gh("search", "prs", *scope, "--updated", f">={since}",
-                          "--json", "repository,number", "--limit", "100") or "[]")
+                          "--json", "repository,number",
+                          "--limit", str(CR_MAX_PRS)) or "[]")
+    if len(found) >= CR_MAX_PRS:
+        # More than one page: a limit note or a review past it would be
+        # missed, and "available" would be a guess. Refuse instead.
+        raise ToolError(f"{account}: {CR_MAX_PRS} or more pull requests updated "
+                        f"in the last {CR_LOOKBACK_HOURS} h; cannot see them "
+                        "all, so the review limit is unknown. Treat it as "
+                        "limited and check CodeRabbit's usage page")
     refs = [(r["repository"]["nameWithOwner"], int(r["number"])) for r in found]
 
     def read(ref: tuple[str, int]) -> list[tuple[str, dict]]:
+        # A read that fails must not look like "no limit note here": gh
+        # raises, the command exits 1, and the caller does not spend an
+        # attempt on a guess.
         name, number = ref
         out = gh("api", "--paginate", f"repos/{name}/issues/{number}/comments",
                  "--jq", f'.[] | select(.user.login == "{CODERABBIT_LOGIN}")'
-                         ' | {user, body, updated_at, created_at}', check=False)
+                         ' | {user, body, updated_at, created_at}')
         got = []
         for line in out.splitlines():
             line = line.strip()
             if line:
                 try:
                     got.append((f"{name}#{number}", json.loads(line)))
-                except json.JSONDecodeError:
-                    continue
+                except json.JSONDecodeError as exc:
+                    raise ToolError(f"{name}#{number}: unreadable comment "
+                                    f"data from gh ({exc})") from exc
         return got
 
     with ThreadPoolExecutor(max_workers=8) as pool:

@@ -172,7 +172,8 @@ When the user asks to commit, push, or open a PR (or gives a shipping
 go-ahead), run the local checks, commit, run the review council (see
 "Shipping autonomy" in `~/.config/agents/AGENTS.md`; runner and commands in
 `~/.claude/instructions/model-delegation.md`, "Review council"), push, and
-open the PR with its `## Release notes` section; the version bump is cut when
+open the PR as a draft with its `## Release notes` section (marked ready once
+the checks are green; "CodeRabbit's review allowance" above); the version bump is cut when
 the PR lands, not before. That request authorizes whatever automated reviewer
 the repo has configured to review the PR. After opening, wait for that review
 (2-5 minutes) and inspect its results and any autofix PR by the procedure
