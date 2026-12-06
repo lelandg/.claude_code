@@ -7,6 +7,7 @@ Repository: {{REPO_NAME}}. A snapshot of commit {{HEAD_SHA}} is in {{REPO_DIR}}.
 Base: {{BASE_REF}} (merge base {{BASE_SHA}}). Branch: {{BRANCH}}.
 What the change is for, in the author's words: {{PURPOSE}}
 The diff is in the file {{DIFF_FILE}} and the commit log in {{LOG_FILE}}. Read both first. They are the only definition of what changed.
+The folder {{MATERIAL_DIR}} holds this review's material (the diff, the log, the rule copies). The review runner put it there; it is not part of the repository or the change, so never report on it.
 </change>
 
 <rules_that_bind_this_change>

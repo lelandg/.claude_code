@@ -83,6 +83,12 @@ DEFAULT_TIMEOUT = 1800
 AUTOLOADED = ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md",
               ".github/copilot-instructions.md", ".claude/settings.json", ".claude/settings.local.json",
               ".mcp.json", ".vscode/mcp.json", ".codex", ".gemini", ".copilot")
+# The folder inside the snapshot that holds the review material (diff, log,
+# rule copies). Inside, because Codex's read-only sandbox on Windows denies
+# reads outside its working folder. Whatever the head commit tracks under this
+# name (in any case) is left out of the snapshot, so a change cannot supply
+# its own "trusted" rule copies.
+MATERIAL = ".council-review"
 # Folders the runner itself creates in the results folder; a member cannot be named after one.
 RESERVED_NAMES = {"tree", "rules", "changed-autoloaded", "con", "prn", "aux", "nul",
                   *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
@@ -126,7 +132,7 @@ class Job:
     member: Member
     repo: Path                # the snapshot of the head commit, not the user's checkout
     out: Path                 # this member's own folder
-    shared: Path              # run folder holding change.diff, commits.txt, prompt.md
+    shared: Path              # the material folder inside the snapshot (see MATERIAL)
     prompt: str
 
 
@@ -597,6 +603,16 @@ Returns the snapshot folder and the auto-loaded paths the change touched;
     tree.mkdir()
     head, base = change["head_sha"], change["base_tip"]
     skipped = _export(repo, head, [], tree)
+    # The runner's material goes under MATERIAL; the head's own copy of that
+    # name is material under review (it is in the diff), never trusted input.
+    removed = []
+    for entry in list(tree.iterdir()):
+        if entry.name.lower() == MATERIAL:
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+            removed.append(entry.name)
 
     def autoloaded(path: str) -> str | None:
         low = path.lower()      # no case: on Windows and macOS "agents.md" opens as AGENTS.md
@@ -646,7 +662,26 @@ Returns the snapshot folder and the auto-loaded paths the change touched;
             raise CouncilError("could not put the base branch's version of these auto-loaded files into "
                                "the snapshot, so no reviewer was started: " + ", ".join(unrestored))
     change["snapshot_skipped"] = skipped
+    change["snapshot_reserved_removed"] = removed
     return tree, touched
+
+
+def stage_material(shared: Path, tree: Path, rules: list[Path]) -> tuple[Path, list[Path]]:
+    """Copy the review material into <tree>/MATERIAL, where every member can read it.
+
+    Codex's read-only sandbox on Windows reads only below its working folder
+    (the snapshot), so the material cannot stay beside it. The results folder
+    keeps its own copies as the record of the run. Returns the material folder
+    and the rule files' paths inside it.
+    """
+    material = tree / MATERIAL
+    material.mkdir()            # snapshot() removed any copy the head tracked
+    for name in ("change.diff", "commits.txt"):
+        shutil.copyfile(shared / name, material / name)
+    for name in ("rules", "changed-autoloaded"):
+        if (shared / name).is_dir():
+            shutil.copytree(shared / name, material / name)
+    return material, [material / p.relative_to(shared) for p in rules]
 
 
 def rule_files(repo: Path, shared: Path, base_tip: str) -> list[Path]:
@@ -696,6 +731,7 @@ def build_prompt(template: str, repo: Path, change: dict, shared: Path, focus: s
         "BASE_SHA": change["base_sha"],
         "BRANCH": change["branch"],
         "PURPOSE": purpose.strip() or change["subject"] or "(not stated; infer it from the commit log)",
+        "MATERIAL_DIR": str(shared),
         "DIFF_FILE": str(shared / "change.diff"),
         "LOG_FILE": str(shared / "commits.txt"),
         "RULE_FILES": "\n".join(f"- {p}" for p in rules) or "- (none found)",
@@ -967,10 +1003,11 @@ def review(cfg: Config, members: list[Member], repo: Path, base: str | None, hea
     rules = rule_files(repo, out, change["base_tip"])
     tree, touched = snapshot(repo, change, out)
     change["autoloaded_files_changed"] = touched
+    material, rules = stage_material(out, tree, rules)
     template = PROMPT_TEMPLATE.read_text(encoding="utf-8")
-    prompt = build_prompt(template, repo, change, out, focus, purpose, rules, tree, touched)
+    prompt = build_prompt(template, repo, change, material, focus, purpose, rules, tree, touched)
     (out / "prompt.md").write_text(prompt, encoding="utf-8", newline="\n")
-    jobs = [Job(m, tree, out / m.name, out, prompt) for m in members]
+    jobs = [Job(m, tree, out / m.name, material, prompt) for m in members]
     if dry_run:
         results = [{"member": j.member.name, "status": "dry-run",
                     "argv": _shown(DRIVERS[j.member.cli](j).argv, prompt)} for j in jobs]
@@ -993,6 +1030,10 @@ def render(summary: dict) -> str:
         lines += [f"{len(c['snapshot_skipped'])} tracked path(s) could not be written to the snapshot on "
                   "this filesystem and were not readable by the members: "
                   + ", ".join(f"`{p}`" for p in c["snapshot_skipped"][:10]), ""]
+    if c.get("snapshot_reserved_removed"):
+        lines += [f"The change tracks `{c['snapshot_reserved_removed'][0]}/`, the name the runner reserves "
+                  "for its review material; it was left out of the snapshot, and the members see it only "
+                  "in the diff.", ""]
     if c.get("uncommitted_work_not_reviewed"):
         lines += ["The checkout has uncommitted or untracked work. It is not part of this review: "
                   "members read a snapshot of the commit above.", ""]

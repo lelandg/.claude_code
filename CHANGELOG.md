@@ -3,6 +3,10 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.21.1] - 2026-12-06
+
+- Council runner: the Codex member (Astra) can now review on native Windows. Review material lives in `tree/.council-review/` inside the snapshot.
+
 ## [0.21.0] - 2026-12-05
 
 - New `new-repo` skill: create or adopt repositories the secure way (private, from a template, settings applied, code through a PR), configurable with `NEW_REPO_*` variables.

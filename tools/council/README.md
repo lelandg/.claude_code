@@ -138,6 +138,16 @@ python -m pytest -q tools/council/tests
   `~/.claude/instructions/*.md`, and the repository's rule files from the
   base branch. Copies, because a sandboxed member cannot read your home
   directory.
+- `tree/.council-review/` is where the members read the review material:
+  `change.diff`, `commits.txt`, `rules/` and `changed-autoloaded/`, copied
+  there from the results folder (whose copies stay as the run's record). It
+  sits inside the snapshot because each member's working folder is `tree/`,
+  and Codex's read-only sandbox on Windows denies reads outside its working
+  folder. The prompt names only these paths and tells the members the folder
+  is the runner's, not the repository's. If the head commit tracks a root
+  entry of that name (in any case), it is left out of the snapshot before the
+  material is written, so a change cannot plant its own "trusted" rule
+  copies; the members see it in the diff, and `summary.md` says so.
 
 Each member runs with its CLI's read-only mode: Codex `-s read-only` with no
 MCP servers; agy `--mode plan --sandbox`; Copilot with only the read tool
