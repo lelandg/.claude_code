@@ -58,9 +58,9 @@ Reply with one JSON object inside a single ```json fence and nothing else: no te
       "confidence": "high | medium"
     }
   ],
-  "not_reviewed": ["a part of the change or a rule file you could not read or did not get to, with the reason"],
+  "not_reviewed": ["a part of the change, a rule file, or a withheld file this prompt names that judging the change needs, that you could not read or did not get to, with the reason"],
   "summary": "one or two sentences"
 }
 
-Use "clean" with an empty findings array and an empty not_reviewed array when you read everything and found nothing. Use "incomplete" only when you could not inspect something the review needs (the diff, a changed file, a rule file) by any tool you have, and say what and why in not_reviewed; a refused shell command is not a reason when you could read the material another way; an incomplete review is reported as a failed review, never as a clean one. not_reviewed is only for material you were asked to review and could not; put any other caveat (tests you did not run, say) in summary. Every finding needs severity, file, title and detail. severity: critical = data loss, a security hole, or money moved wrongly; major = wrong behaviour a user or operator will hit; minor = real but contained.
+Use "clean" with an empty findings array and an empty not_reviewed array when you read everything and found nothing. Use "incomplete" only when you could not inspect something the review needs (the diff, a changed file, a rule file, a withheld file the change depends on) by any tool you have, and say what and why in not_reviewed; a refused shell command is not a reason when you could read the material another way; an incomplete review is reported as a failed review, never as a clean one. not_reviewed is only for material you were asked to review and could not; put any other caveat (tests you did not run, say) in summary. Every finding needs severity, file, title and detail. severity: critical = data loss, a security hole, or money moved wrongly; major = wrong behaviour a user or operator will hit; minor = real but contained.
 </output>
