@@ -59,8 +59,9 @@ not have them. Every call pins `-m gpt-6-astra` and an explicit effort
   not review: read `summary.md` in the results folder, name that member in
   the PR body, and go on.
 - **Adversarial pass** (auth, billing, data migration) — the same command
-  with `--council security --adversarial`. That council's members run at
-  `xhigh` (the guide's ladder: adversarial depth where failure is expensive).
+  with `--council security --adversarial`. That council seats Astra and
+  Neon at `xhigh` (the guide's ladder: adversarial depth where failure is
+  expensive) and the Claude member at `high`.
 - **By hand** (the runner is missing, or one member needs a re-run) — the
   per-CLI commands are in the guide: "Reaching Codex from any agent CLI",
   "Neon reviews through agy", "Copilot reviews". An empty result with exit 0
