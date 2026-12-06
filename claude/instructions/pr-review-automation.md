@@ -25,12 +25,16 @@ says how, and what to do when no council member can run.
 1. Complete local checks, commit the feature, run the review council
    against the committed branch
    (`~/.claude/instructions/model-delegation.md`, "Review council"), push,
-   and open the PR with a `## Release notes` section in its body. A council
+   and open the PR **as a draft** (`gh pr create --draft`) with a
+   `## Release notes` section in its body. Mark it ready (`gh pr ready`) once
+   the council's findings are reconciled and the checks are green; where the
+   repo has CodeRabbit, check its allowance first ("CodeRabbit's review
+   allowance" below). A council
    member that cannot run is never a gate: name it and the reason in the PR
    body and go on. Do not cut a version bump: the lander cuts it at merge time
    (`~/.claude/instructions/landing-and-versioning.md`). The
    request authorizes the automation to review the PR; no further confirmation is needed before opening it.
-2. After opening the PR, wait for each automated reviewer the repo names. A
+2. After marking the PR ready, wait for each automated reviewer the repo names. A
    review normally arrives in 2-5 minutes. An **advisory** reviewer (below)
    that has posted nothing after 10 minutes is not waited for: say in the PR
    body that it did not review this PR and go on. A check run of its that is
@@ -82,6 +86,73 @@ says how, and what to do when no council member can run.
    `python3 ~/.claude/skills/land-pr/pr_tool.py land <owner/repo#N> --apply`.
    Exit `3` means checks are still running: run the same command again.
 
+## CodeRabbit's review allowance
+
+Every PR is reviewed. Not every PR is reviewed by CodeRabbit, and none is
+merged on a CodeRabbit review that did not run. (Added 2026-12-06, after a
+PR opened into an empty allowance and seven PRs in one week merged with a
+head CodeRabbit had not reviewed.)
+
+**The limit.** CodeRabbit counts review attempts per developer identity, per
+account, over rolling windows; seats do not add capacity, and every agent
+session opens PRs as the same identity. On the Advanced plan the hourly
+allowance follows the attempts of the past 7 days: under 50 it is 10 an hour,
+50-59 is 8, 60-69 is 4, 70-79 is 2, and from 80 it is 1 an hour (other plans
+have their own bands). An attempt is: a PR opened ready, a draft marked
+ready, each push to a PR that is not a draft, each `@coderabbitai review` or
+`full review` comment, and each "Update branch". Not attempts: a draft and
+pushes to it, a PR excluded by label, author or `@coderabbitai ignore`, a
+push that was itself rate limited, and `@coderabbitai rate limit`. Source:
+`docs.coderabbit.ai/management/rate-limits` (read 2026-12-06; the bands are
+the vendor's and can change). Over the allowance a review is paused, or
+billed per reviewed file while the account's monthly usage cap has room. The
+cap is the account owner's to set; never raise it and never opt a review
+into credits.
+
+**The budget: two attempts a PR, and fewer than 50 a week per account.**
+
+1. **Draft first.** Open every PR as a draft. Run the council, fix, and get
+   the checks green while it is a draft: none of that costs a review.
+2. **Check before each attempt.** Before `gh pr ready`, and before any push
+   to a PR that is not a draft, run
+   `python3 ~/.claude/skills/land-pr/pr_tool.py coderabbit --repo OWNER/NAME`.
+   Exit `3` means the account is limited: wait (`--wait 60`), do not spend
+   the attempt.
+3. **Mark ready once.** That is the first attempt. Wait 5 minutes, then read
+   the `CodeRabbit` check's title on the PR's head. `Finished` is a review.
+   `Review skipped` on a PR just marked ready means the ready event was not
+   picked up: comment `@coderabbitai full review` once.
+4. **One push with every fix.** Collect CodeRabbit's findings, fix them all,
+   and push once: the second attempt. Convert the PR back to a draft
+   (`gh pr ready --undo`) if the fixes will take more than one push.
+5. **Rate limited is a wait, never a waiver.** A head whose `CodeRabbit`
+   check says `Review rate limited` is owed its review: the lander holds it
+   (`WAITING`, then `FAILING`) and `--accept-missing-review` does not cover
+   it. When the `coderabbit` check exits `0`, comment `@coderabbitai review`
+   on the PR once. CodeRabbit does not come back to a limited PR on its own.
+
+**Which PRs skip CodeRabbit.** The council still reviews each of them, and
+the PR body says `CodeRabbit: skipped (<reason>)`. Decide when the PR opens:
+
+- Docs-only and trivial PRs, unless the PR changes a rule other files repeat.
+- A fleet rollout (the same change opened in many repos): CodeRabbit reviews
+  the first repo's PR, and the rest skip it.
+- Dependabot and Renovate PRs (already excluded by author where the repo's
+  `.coderabbit.yaml` lists them under `ignore_usernames`).
+
+How to skip: where the repo's `.coderabbit.yaml` lists `"!no-ai-review"`
+under `reviews.auto_review.labels`, create the PR with
+`--label no-ai-review` (the label must be on the PR when it opens). In any
+other repo put `@coderabbitai ignore` on a line of its own in the PR body.
+A skipped PR lands on the lander's 15-minute no-reviewer grace. Never skip
+CodeRabbit on a PR that touches auth, billing or a data migration.
+
+**When the queue is longer than the allowance.** Source changes go first,
+oldest first. Do not open a new PR ready, and do not mark a draft ready,
+while another PR of the same account is waiting for its review. If PRs would
+wait more than a few hours, tell the user: the choices (raise the usage cap,
+skip more, slow down) are theirs.
+
 ## Notes
 
 - The council review, and any additional local review, runs before push; it
@@ -123,8 +194,8 @@ plus uncommitted edits, so once the branch is pushed it skips the PR's
 earlier commits.
 
 Sequence: implement → tests green → commit → review council → reconcile/fix →
-commit the fixes and review them again → push → PR → the repo's automated
-reviewers → land.
+commit the fixes and review them again → push → draft PR → checks green →
+mark ready → the repo's automated reviewers → one push of fixes → land.
 
 **Which automated reviewer that is varies by repo, so read the repo's own
 `AGENTS.md` rather than assuming.** A repo's `AGENTS.md` adds reviewers to

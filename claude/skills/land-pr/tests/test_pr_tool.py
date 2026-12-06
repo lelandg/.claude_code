@@ -1974,3 +1974,225 @@ def test_status_json_carries_what_the_owner_needs_to_decide(monkeypatch, capsys)
     assert row["state"] == "EXTERNAL" and row["author"] == "nick-p"
     assert row["code_oid"] == "e" * 40 and row["checks"]["failing"] == ["lint"]
     assert row["reviewed_head"] is True and row["open_threads"] == 0
+
+
+# --------------------------------------------------------------------------
+# coderabbit: the account's review limit, read from CodeRabbit's own note
+# --------------------------------------------------------------------------
+
+def _cr_note(minutes, updated, allowance=None, login=pt.CODERABBIT_LOGIN):
+    body = ("> [!WARNING]\n> ## Review limit reached\n"
+            f"> Next included review available in {minutes} minutes.")
+    if allowance:
+        body += f" Your plan keeps the allowance at {allowance} reviews per hour."
+    return {"user": {"login": login}, "body": body,
+            "updated_at": updated.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def test_coderabbit_limit_takes_the_latest_free_time():
+    early = _cr_note(10, NOW - timedelta(minutes=30))          # free at NOW-20
+    late = _cr_note(45, NOW - timedelta(minutes=5), allowance=2)  # free at NOW+40
+    lim = pt.coderabbit_limit("acme", [("acme/a#1", early), ("acme/b#2", late)])
+    assert lim.free_at == NOW + timedelta(minutes=40)
+    assert lim.source == "acme/b#2" and lim.allowance == 2
+    assert lim.waiting(NOW) and not lim.waiting(NOW + timedelta(minutes=41))
+
+
+def test_coderabbit_limit_ignores_other_authors_and_plain_comments():
+    notes = [
+        ("acme/a#1", _cr_note(60, NOW, login="someone")),
+        ("acme/a#1", {"user": {"login": pt.CODERABBIT_LOGIN}, "body": "Walkthrough ...",
+                      "updated_at": "2026-11-11T15:00:00Z"}),
+        ("acme/a#1", {"user": {"login": pt.CODERABBIT_LOGIN},
+                      "body": "Next included review available in 5 minutes",
+                      "updated_at": "not a time"}),
+    ]
+    lim = pt.coderabbit_limit("acme", notes)
+    assert lim.free_at is None and not lim.waiting(NOW)
+
+
+def test_coderabbit_limit_singular_minute():
+    lim = pt.coderabbit_limit("acme", [("acme/a#1", _cr_note(1, NOW))])
+    assert lim.free_at == NOW + timedelta(minutes=1)
+
+
+def _cr_walkthrough(updated):
+    return {"user": {"login": pt.CODERABBIT_LOGIN},
+            "body": "<!-- This is an auto-generated comment: summarize by "
+                    "coderabbit.ai -->\n## Walkthrough ...",
+            "updated_at": updated.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def test_coderabbit_limit_counts_reviews_against_the_stated_allowance():
+    # Seen 2026-12-06: the allowance was 1/hour, the hour's review
+    # had gone to another PR 20 minutes earlier, and the only limit notes were
+    # hours old on PRs since merged. No note said "limited"; the next PR
+    # opened was refused.
+    old_note = _cr_note(52, NOW - timedelta(hours=19), allowance=1)
+    spent = _cr_walkthrough(NOW - timedelta(minutes=20))
+    lim = pt.coderabbit_limit("acme", [("acme/a#124", old_note),
+                                       ("acme/a#131", spent)], NOW)
+    assert lim.waiting(NOW) and lim.estimated and lim.recent == 1
+    assert lim.free_at == NOW + timedelta(minutes=40) and lim.source == "acme/a#131"
+    # The window rolls: 61 minutes after that review the slot is free again.
+    later = NOW + timedelta(minutes=41)
+    assert not pt.coderabbit_limit("acme", [("acme/a#124", old_note),
+                                            ("acme/a#131", spent)], later).waiting(later)
+
+
+def test_coderabbit_limit_estimate_needs_a_stated_allowance():
+    # With no limit note in the lookback the allowance is unknown: recent
+    # reviews are counted and reported, never turned into a guess.
+    lim = pt.coderabbit_limit("acme", [("acme/a#1", _cr_walkthrough(
+        NOW - timedelta(minutes=5)))], NOW)
+    assert lim.recent == 1 and lim.allowance is None and not lim.waiting(NOW)
+
+
+def test_coderabbit_limit_estimate_frees_when_the_oldest_counted_review_ages_out():
+    note = _cr_note(5, NOW - timedelta(hours=3), allowance=2)
+    notes = [("acme/a#1", note),
+             ("acme/a#2", _cr_walkthrough(NOW - timedelta(minutes=50))),
+             ("acme/a#3", _cr_walkthrough(NOW - timedelta(minutes=30))),
+             ("acme/a#4", _cr_walkthrough(NOW - timedelta(minutes=10))),
+             # A reply in a thread is not a review, and an old review is out.
+             ("acme/a#4", {"user": {"login": pt.CODERABBIT_LOGIN}, "body": "Agreed.",
+                           "updated_at": NOW.strftime("%Y-%m-%dT%H:%M:%SZ")}),
+             ("acme/a#5", _cr_walkthrough(NOW - timedelta(minutes=90)))]
+    lim = pt.coderabbit_limit("acme", notes, NOW)
+    assert lim.recent == 3 and lim.estimated
+    # Two of the three fill the allowance; the older of those two frees it.
+    assert lim.free_at == NOW + timedelta(minutes=30) and lim.source == "acme/a#3"
+    # A live note outranks the estimate.
+    live = _cr_note(45, NOW - timedelta(minutes=1), allowance=2)
+    lim = pt.coderabbit_limit("acme", notes + [("acme/a#6", live)], NOW)
+    assert not lim.estimated and lim.free_at == NOW + timedelta(minutes=44)
+
+
+def test_coderabbit_notes_reads_merged_and_closed_prs(monkeypatch):
+    monkeypatch.setattr(pt, "datetime", _FrozenClock)
+    calls = []
+
+    def fake_gh(*args, check=True):
+        calls.append(args)
+        if args[:2] == ("search", "prs"):
+            return json.dumps([{"repository": {"nameWithOwner": "acme/a"}, "number": 9}])
+        return json.dumps(_cr_note(30, NOW))
+
+    monkeypatch.setattr(pt, "gh", fake_gh)
+    notes = pt._coderabbit_notes("acme", None)
+    assert [ref for ref, _ in notes] == ["acme/a#9"]
+    search = calls[0]
+    # Any state (a merged PR's note still holds for its hour), the whole
+    # account, bounded by the lookback.
+    assert "--state" not in search and search[search.index("--owner") + 1] == "acme"
+    since = NOW - timedelta(hours=pt.CR_LOOKBACK_HOURS)
+    assert search[search.index("--updated") + 1] == f">={since:%Y-%m-%dT%H:%M:%SZ}"
+
+
+def test_cmd_coderabbit_reads_the_whole_account_even_with_repo(monkeypatch, capsys):
+    monkeypatch.setattr(pt, "datetime", _FrozenClock)
+    seen = []
+    monkeypatch.setattr(pt, "_coderabbit_notes",
+                        lambda account, repo: seen.append((account, repo)) or [])
+    assert pt.cmd_coderabbit(repo="acme/a") == 0
+    assert seen == [("acme", None)]
+
+
+# ---- a rate-limited head is owed its review -------------------------------
+
+def _limited_node(title, pushed):
+    node = _node([("a1", "fix: thing", pushed)], rollup=["ci"],
+                 tail=[("a1", pushed, ["ci"])])
+    check = {"__typename": "CheckRun", "name": "CodeRabbit", "status": "COMPLETED",
+             "conclusion": "NEUTRAL", "title": title}
+    for where in (node["pullRequest"]["statusCheckRollup"],
+                  node["pullRequest"]["tail"]["nodes"][-1]["commit"]["statusCheckRollup"]):
+        where["contexts"]["nodes"].append(check)
+    return node
+
+
+def test_a_rate_limited_head_never_lands_as_no_reviewer_here():
+    # Seen twice on 2026-12-06: CodeRabbit was rate limited from
+    # the PR's first commit, so it never "acted" on the PR, and after the
+    # 15-minute no-reviewer grace the PR was READY and merged unreviewed.
+    old = _pr(_limited_node("Review rate limited", NOW - timedelta(hours=2)))
+    assert old.limited_reviewers == ["CodeRabbit"] and not old.reviewer_active
+    v = pt.classify(old, NOW, ME)
+    assert v.state == "FAILING" and "`@coderabbitai review`" in v.reasons[0]
+    assert "pr_tool.py coderabbit" in v.reasons[0]
+    fresh = _pr(_limited_node("Review rate limited", NOW - timedelta(minutes=10)))
+    assert pt.classify(fresh, NOW, ME).state == "WAITING"
+    # The waiver is for a reviewer that is gone, not one that is busy.
+    assert pt.classify(old, NOW, ME, accept_missing=True).state == "FAILING"
+
+
+def test_a_skipped_review_is_still_no_reviewer_here():
+    # Same neutral check, different title: the reviewer declined the PR (a
+    # label, a draft, an ignored author). That lands on the grace as before.
+    pr = _pr(_limited_node("Review skipped", NOW - timedelta(hours=2)))
+    assert pr.limited_reviewers == []
+    assert pt.classify(pr, NOW, ME).state == "READY"
+
+
+def test_a_review_of_the_head_outranks_a_rate_limit_title():
+    node = _limited_node("Review rate limited", NOW - timedelta(hours=2))
+    node["pullRequest"]["reviews"]["nodes"].append(
+        {"author": {"login": "coderabbitai"}, "commit": {"oid": "a1"},
+         "body": "Actionable comments posted: 0"})
+    assert pt.classify(_pr(node), NOW, ME).state == "READY"
+
+
+def test_an_advisory_reviewer_is_never_owed_after_a_rate_limit():
+    node = _limited_node("Review rate limited", NOW - timedelta(hours=2))
+    for where in (node["pullRequest"]["statusCheckRollup"],
+                  node["pullRequest"]["tail"]["nodes"][-1]["commit"]["statusCheckRollup"]):
+        where["contexts"]["nodes"][-1]["name"] = "Greptile Review"
+    pr = _pr(node)
+    assert pr.limited_reviewers == [] and pt.classify(pr, NOW, ME).state == "READY"
+
+
+def test_cmd_coderabbit_exit_codes(monkeypatch, capsys):
+    monkeypatch.setattr(pt, "datetime", _FrozenClock)
+    notes = {"limited": [("acme/a#1", _cr_note(30, NOW))], "free": []}
+    state = {"k": "limited"}
+    monkeypatch.setattr(pt, "_coderabbit_notes", lambda account, repo: notes[state["k"]])
+    assert pt.cmd_coderabbit(repo="acme/a") == 3
+    assert "limited" in capsys.readouterr().out
+    state["k"] = "free"
+    assert pt.cmd_coderabbit(repo="acme/a") == 0
+    assert "available" in capsys.readouterr().out
+
+
+def test_cmd_coderabbit_wait_sleeps_until_free(monkeypatch):
+    monkeypatch.setattr(pt, "datetime", _FrozenClock)
+    slept = []
+    calls = {"n": 0}
+
+    def notes(account, repo):
+        calls["n"] += 1
+        return [("acme/a#1", _cr_note(2, NOW))] if calls["n"] == 1 else []
+
+    monkeypatch.setattr(pt, "_coderabbit_notes", notes)
+    monkeypatch.setattr(pt.time, "sleep", slept.append)
+    assert pt.cmd_coderabbit(repo="acme/a", wait=10) == 0
+    assert slept and 120 <= slept[0] <= 151
+
+
+def test_cmd_coderabbit_wait_gives_up_past_the_deadline(monkeypatch):
+    monkeypatch.setattr(pt, "datetime", _FrozenClock)
+    monkeypatch.setattr(pt, "_coderabbit_notes", lambda a, r: [("acme/a#1", _cr_note(50, NOW))])
+    monkeypatch.setattr(pt.time, "sleep", lambda s: pytest.fail("must not sleep"))
+    assert pt.cmd_coderabbit(repo="acme/a", wait=5) == 3
+
+
+def test_coderabbit_verb_is_wired():
+    ap_args = ["coderabbit", "--repo", "acme/a", "--wait", "2"]
+    called = {}
+    orig = pt.cmd_coderabbit
+    try:
+        pt.cmd_coderabbit = lambda **kw: called.update(kw) or 0
+        # main() looks verbs up by name at call time
+        assert pt.main(ap_args) == 0
+    finally:
+        pt.cmd_coderabbit = orig
+    assert called["repo"] == "acme/a" and called["wait"] == 2.0

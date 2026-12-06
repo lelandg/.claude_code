@@ -191,7 +191,7 @@ PR — unpushed commits kept local on purpose, WIP edits, untracked scratch file
 **Merging needs no go-ahead.** When every gate below is green, merge it — do
 not stop to ask; the work itself authorizes the merge. The whole path runs
 unprompted: branch → implement → gates → commit → council review → push →
-PR → automated review → fixes → **land** → post-deploy check. A
+draft PR → ready → automated review → fixes → **land** → post-deploy check. A
 non-functional change under rule 4 skips this path: commit on `main` and push.
 
 Stop and ask only when something is genuinely blocking: a gate you cannot get
@@ -322,8 +322,8 @@ on every stop.
 
 When the user asks to commit, push, or open a PR (or gives a shipping
 go-ahead), that request authorizes the repo's configured automated reviewer.
-After opening, wait for it (2-5 minutes) and inspect its results and any
-autofix PR; on a repo with none, the council review of the committed diff
+Open every PR as a draft; mark it ready when green (a ready PR spends
+review allowance). Then wait (2-5 minutes), inspect results and any autofix PR; on a repo with none, the council review of the committed diff
 stands in. **Which reviewer that is varies by repo — read the repo's own
 `AGENTS.md`**, and never treat a green reviewer check as "no findings": read
 the comments. Procedure: `~/.claude/instructions/pr-review-automation.md`.
