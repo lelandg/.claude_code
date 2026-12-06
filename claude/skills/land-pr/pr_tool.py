@@ -581,6 +581,14 @@ def limited_checks(rollup: list[dict]) -> list[str]:
         and LIMITED_TITLE.search(c.get("title") or "")))
 
 
+def same_reviewer(check: str, other: str) -> bool:
+    """Is ``other`` (a bot login or a check name) the reviewer behind the
+    check ``check``? Compared on letters and digits only, one name being the
+    start of the other: the check "CodeRabbit" and the bot "coderabbitai"."""
+    a, b = (re.sub(r"[^a-z0-9]", "", x.lower()) for x in (check, other))
+    return bool(a and b) and (a.startswith(b) or b.startswith(a))
+
+
 def limited_hint(reviewers: list[str]) -> str:
     hints = [h for p, h in LIMITED_HINT.items()
              if any(fnmatchcase(r.lower(), p) for r in reviewers)]
@@ -925,13 +933,16 @@ def head_facts(n: dict, commits: list[dict],
     # Has a reviewer that is OWED a review (not an advisory one) reviewed the
     # head? `reviewed` above can be an advisory reviewer standing in where no
     # owed one has acted; a rate-limited owed reviewer is not "has not acted".
-    owed_reviewed = any((r.get("commit") or {}).get("oid") in covered
-                        for r in owed_written) or any(
-        is_owed_check(name) and b == "pass" for name, b in head_checks) or any(
-        is_owed_check(name) and b == "pass"
-        for c in tail if c.get("oid") in covered for name, b in buckets(c))
+    # WHICH owed reviewers: one reviewer's review never answers for another
+    # that was rate limited on the same head.
+    head_reviewers = [
+        _bot_name((r.get("author") or {}).get("login") or "")
+        for r in owed_written if (r.get("commit") or {}).get("oid") in covered] + [
+        name for name, b in head_checks if is_owed_check(name) and b == "pass"] + [
+        name for c in tail if c.get("oid") in covered
+        for name, b in buckets(c) if is_owed_check(name) and b == "pass"]
     if commits and commits[-1].get("oid") != (n.get("headRefOid") or ""):
-        owed_reviewed = False
+        head_reviewers = []
 
     expected: list[str] = []
     if not (mechanical_head and reviewed):
@@ -941,7 +952,7 @@ def head_facts(n: dict, commits: list[dict],
                     expected.append(name)
 
     return {"pushed": pushed, "expected": expected, "reviewed": reviewed,
-            "owed_reviewed": owed_reviewed,
+            "head_reviewers": list(dict.fromkeys(head_reviewers)),
             "running": running, "active": active, "reviewers": reviewers,
             "review_clock": _when(commits[i]["committedDate"])
             if mechanical_head else pushed,
@@ -1025,9 +1036,12 @@ def pr_from_node(repo: str, repo_node: dict,
         reviewed_head=head["reviewed"], reviewer_active=head["active"],
         active_reviewers=list(head.get("reviewers") or []),
         expected_checks=head["expected"],
-        # Rate limited AND still owed: once the owed reviewer's own review
-        # covers the head, a stale "rate limited" title means nothing.
-        limited_reviewers=[] if head["owed_reviewed"] else limited_checks(rollup),
+        # Rate limited AND still owed: once THAT reviewer's own review covers
+        # the head, a stale "rate limited" title means nothing. Another
+        # reviewer's review of the head does not clear it.
+        limited_reviewers=[c for c in limited_checks(rollup)
+                           if not any(same_reviewer(c, r)
+                                      for r in head["head_reviewers"])],
         running_workflows=head["running"], unverifiable=unverifiable,
         merge_commit=(n.get("mergeCommit") or {}).get("oid"),
         methods=methods or ["merge"],
@@ -2580,9 +2594,11 @@ def cmd_threads(ref: str, resolve: list[str] | None = None, **_: object) -> int:
 #      attempt is refused although no note says so yet. That is the case a
 #      note cannot show (seen 2026-12-06: the hour's one review had
 #      gone to another PR, and every limited PR had since merged).
-# Signal 2 is an estimate: a walkthrough comment's edit time stands for "a
-# review ran then", and with no note in the lookback the allowance is unknown
-# and nothing is estimated.
+# Signal 2 is an estimate. A review is counted from the reviews CodeRabbit
+# submitted on the PR, and from its one walkthrough comment per PR (edited on
+# every review, so it shows a review that posted no findings, but only the
+# latest one). With no note in the lookback the allowance is unknown and
+# nothing is estimated.
 # --------------------------------------------------------------------------
 
 CODERABBIT_LOGIN = "coderabbitai[bot]"
@@ -2621,18 +2637,26 @@ def coderabbit_limit(account: str, notes: list[tuple[str, dict]],
     ``now`` only limit notes are read (signal 1)."""
     limit = ReviewLimit(account)
     newest_note: datetime | None = None
-    reviews: list[tuple[datetime, str]] = []
+    window = timedelta(minutes=CR_WINDOW_MIN)
+    oldest = now - timedelta(hours=CR_LOOKBACK_HOURS) if now else None
+    submitted: dict[str, list[datetime]] = {}   # reviews CodeRabbit submitted
+    walkthrough: dict[str, datetime] = {}       # its walkthrough's last edit
     for ref, c in notes:
         if (c.get("user") or {}).get("login") != CODERABBIT_LOGIN:
             continue
         body = c.get("body") or ""
         at = _cr_stamp(c)
-        if at is None:
+        # The PR search is bounded by when a PR was last touched, not by when
+        # each comment on it was written: an old note on a busy PR is stale.
+        if at is None or (oldest and at < oldest):
+            continue
+        if c.get("kind") == "review":
+            submitted.setdefault(ref, []).append(at)
             continue
         m = _CR_NEXT.search(body)
         if not m:
             if _CR_WALKTHROUGH in body:
-                reviews.append((at, ref))
+                walkthrough[ref] = max(at, walkthrough.get(ref, at))
             continue
         free_at = at + timedelta(minutes=int(m.group(1)))
         if limit.free_at is None or free_at > limit.free_at:
@@ -2642,10 +2666,17 @@ def coderabbit_limit(account: str, notes: list[tuple[str, dict]],
             newest_note, limit.allowance = at, int(a.group(1))
     if now is None:
         return limit
-    window = timedelta(minutes=CR_WINDOW_MIN)
     # No upper bound: a review stamped after `now` (it finished while the
     # comments were being read, or the clocks differ) has spent a slot too.
-    recent = sorted(r for r in reviews if r[0] > now - window)
+    reviews: list[tuple[datetime, str]] = []
+    for ref in set(submitted) | set(walkthrough):
+        stamps = [at for at in submitted.get(ref, []) if at > now - window]
+        # A walkthrough edited in the window with no submitted review there is
+        # a review that posted nothing inline: one event.
+        if not stamps and ref in walkthrough and walkthrough[ref] > now - window:
+            stamps = [walkthrough[ref]]
+        reviews += [(at, ref) for at in stamps]
+    recent = sorted(reviews)
     limit.recent = len(recent)
     if limit.allowance and len(recent) >= limit.allowance and not limit.waiting(now):
         # The oldest review still inside the allowance frees the next slot.
@@ -2689,6 +2720,19 @@ def _coderabbit_notes(account: str, repo: str | None) -> list[tuple[str, dict]]:
                     got.append((f"{name}#{number}", json.loads(line)))
                 except json.JSONDecodeError as exc:
                     raise ToolError(f"{name}#{number}: unreadable comment "
+                                    f"data from gh ({exc})") from exc
+        # Each review CodeRabbit submitted is one review event; the single
+        # walkthrough comment shows only the latest.
+        out = gh("api", "--paginate", f"repos/{name}/pulls/{number}/reviews",
+                 "--jq", f'.[] | select(.user.login == "{CODERABBIT_LOGIN}")'
+                         ' | {user, kind: "review", created_at: .submitted_at}')
+        for line in out.splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    got.append((f"{name}#{number}", json.loads(line)))
+                except json.JSONDecodeError as exc:
+                    raise ToolError(f"{name}#{number}: unreadable review "
                                     f"data from gh ({exc})") from exc
         return got
 

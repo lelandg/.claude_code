@@ -2076,11 +2076,14 @@ def test_coderabbit_notes_reads_merged_and_closed_prs(monkeypatch):
         calls.append(args)
         if args[:2] == ("search", "prs"):
             return json.dumps([{"repository": {"nameWithOwner": "acme/a"}, "number": 9}])
+        if args[2].endswith("/reviews"):
+            return json.dumps(_cr_review(NOW - timedelta(minutes=3)))
         return json.dumps(_cr_note(30, NOW))
 
     monkeypatch.setattr(pt, "gh", fake_gh)
     notes = pt._coderabbit_notes("acme", None)
-    assert [ref for ref, _ in notes] == ["acme/a#9"]
+    assert [ref for ref, _ in notes] == ["acme/a#9", "acme/a#9"]
+    assert [c.get("kind") for _, c in notes] == [None, "review"]
     search = calls[0]
     # Any state (a merged PR's note still holds for its hour), the whole
     # account, bounded by the lookback.
@@ -2124,6 +2127,37 @@ def test_coderabbit_notes_fail_closed(monkeypatch):
                         one if a[:2] == ("search", "prs") else "{not json")
     with pytest.raises(pt.ToolError, match="unreadable"):
         pt._coderabbit_notes("acme", None)
+
+
+def _cr_review(at):
+    return {"user": {"login": pt.CODERABBIT_LOGIN}, "kind": "review",
+            "created_at": at.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def test_coderabbit_limit_counts_each_review_on_one_pr():
+    # One walkthrough comment per PR shows only the latest review. Two
+    # reviews of the same PR inside the hour are two events.
+    note = _cr_note(5, NOW - timedelta(hours=3), allowance=2)
+    notes = [("acme/a#1", note),
+             ("acme/a#2", _cr_walkthrough(NOW - timedelta(minutes=5))),
+             ("acme/a#2", _cr_review(NOW - timedelta(minutes=40))),
+             ("acme/a#2", _cr_review(NOW - timedelta(minutes=5)))]
+    lim = pt.coderabbit_limit("acme", notes, NOW)
+    assert lim.recent == 2 and lim.estimated
+    assert lim.free_at == NOW + timedelta(minutes=20)
+    # A walkthrough edit beside a submitted review is the same event.
+    one = [("acme/a#1", note), notes[1], notes[3]]
+    assert pt.coderabbit_limit("acme", one, NOW).recent == 1
+
+
+def test_coderabbit_limit_ignores_notes_older_than_the_lookback():
+    # An old limit note on a PR that is still being touched is not today's
+    # allowance.
+    stale = _cr_note(5, NOW - timedelta(hours=pt.CR_LOOKBACK_HOURS + 1), allowance=1)
+    notes = [("acme/a#1", stale),
+             ("acme/a#2", _cr_walkthrough(NOW - timedelta(minutes=5)))]
+    lim = pt.coderabbit_limit("acme", notes, NOW)
+    assert lim.allowance is None and not lim.waiting(NOW) and lim.recent == 1
 
 
 def test_coderabbit_limit_counts_a_review_stamped_after_now():
@@ -2189,6 +2223,21 @@ def test_an_advisory_review_does_not_stand_in_for_a_rate_limited_reviewer():
     assert pr.reviewed_head and pr.limited_reviewers == ["CodeRabbit"]
     assert pt.classify(pr, NOW, ME).state == "FAILING"
     assert pt.classify(pr, NOW, ME, accept_missing=True).state == "FAILING"
+
+
+def test_another_owed_reviewer_does_not_clear_a_rate_limit_hold():
+    # Copilot reviewed the head; CodeRabbit was rate limited on it. Copilot's
+    # review is real evidence, and still not CodeRabbit's.
+    node = _limited_node("Review rate limited", NOW - timedelta(hours=2))
+    node["pullRequest"]["reviews"]["nodes"].append(
+        {"author": {"login": "copilot-pull-request-reviewer"},
+         "commit": {"oid": "a1"}, "body": "Reviewed 2 files."})
+    pr = _pr(node)
+    assert pr.reviewed_head and pr.limited_reviewers == ["CodeRabbit"]
+    assert pt.classify(pr, NOW, ME).state == "FAILING"
+    assert pt.same_reviewer("CodeRabbit", "coderabbitai")
+    assert not pt.same_reviewer("CodeRabbit", "copilot-pull-request-reviewer")
+    assert not pt.same_reviewer("CodeRabbit", "")
 
 
 def test_an_advisory_reviewer_is_never_owed_after_a_rate_limit():

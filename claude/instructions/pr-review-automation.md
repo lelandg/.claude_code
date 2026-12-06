@@ -109,7 +109,11 @@ billed per reviewed file while the account's monthly usage cap has room. The
 cap is the account owner's to set; never raise it and never opt a review
 into credits.
 
-**The budget: two attempts a PR, and fewer than 50 a week per account.**
+**The budget: three attempts a PR, and fewer than 50 a week per account.**
+The steps below apply to a PR CodeRabbit reviews. One that skips it on
+purpose ("Which PRs skip CodeRabbit") spends no attempts: no allowance check,
+and its `Review skipped` title is the expected result, not something to
+retry.
 
 1. **Draft first.** Open every PR as a draft. Run the council, fix, and get
    the checks green while it is a draft: none of that costs a review.
@@ -120,11 +124,15 @@ into credits.
    the attempt.
 3. **Mark ready once.** That is the first attempt. Wait 5 minutes, then read
    the `CodeRabbit` check's title on the PR's head. `Finished` is a review.
-   `Review skipped` on a PR just marked ready means the ready event was not
-   picked up: comment `@coderabbitai full review` once.
+   `Review skipped` on a PR just marked ready, and not skipped on purpose,
+   means the ready event was not picked up: comment `@coderabbitai full
+   review` once.
 4. **One push with every fix.** Collect CodeRabbit's findings, fix them all,
    and push once: the second attempt. Convert the PR back to a draft
    (`gh pr ready --undo`) if the fixes will take more than one push.
+   The lander's version-bump push at merge time is the third attempt. It
+   needs no check first: a rate-limited push costs nothing, and the lander
+   carries the review of the commit before its own bump over to the head.
 5. **Rate limited is a wait, never a waiver.** A head whose `CodeRabbit`
    check says `Review rate limited` is owed its review: the lander holds it
    (`WAITING`, then `FAILING`) and `--accept-missing-review` does not cover

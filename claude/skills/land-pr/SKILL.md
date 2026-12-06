@@ -57,7 +57,12 @@ allowance".
   push to a PR that is not a draft**. Exit `3`: wait (`--wait MIN`), or keep
   the fixes local and push them together later. It prints the minutes left
   and the PR that set the limit.
-- Aim for two attempts a PR: marking it ready, and one push with every fix.
+- Aim for three attempts a PR: marking it ready, one push with every fix,
+  and the lander's own version-bump push. The bump needs no check: if it is
+  rate limited it costs nothing, and the review of the commit before it
+  still covers the head.
+- A PR that skips CodeRabbit on purpose spends no attempts and needs no
+  check.
 - Several sessions share one account's allowance. When a slot opens, decide
   which PR takes it and tell the other sessions.
 - What the check reads: CodeRabbit's own comments on the account's pull
