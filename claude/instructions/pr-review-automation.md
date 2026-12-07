@@ -125,8 +125,9 @@ retry.
 3. **Mark ready once.** That is the first attempt. Wait 5 minutes, then read
    the `CodeRabbit` check's title on the PR's head. `Finished` is a review.
    `Review skipped` on a PR just marked ready, and not skipped on purpose,
-   means the ready event was not picked up: comment `@coderabbitai full
-   review` once.
+   means the ready event was not picked up: run the allowance check again
+   (another session may have taken the slot while you waited), then comment
+   `@coderabbitai full review` once.
 4. **One push with every fix.** Collect CodeRabbit's findings, fix them all,
    and push once: the second attempt. Convert the PR back to a draft
    (`gh pr ready --undo`) if the fixes will take more than one push.

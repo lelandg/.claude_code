@@ -583,10 +583,17 @@ def limited_checks(rollup: list[dict]) -> list[str]:
 
 def same_reviewer(check: str, other: str) -> bool:
     """Is ``other`` (a bot login or a check name) the reviewer behind the
-    check ``check``? Compared on letters and digits only, one name being the
-    start of the other: the check "CodeRabbit" and the bot "coderabbitai"."""
+    check ``check``? Compared on letters and digits only: one whole name is
+    the start of the other, or they share the check's first word (the check
+    "CodeRabbit Review" and the bot "coderabbitai"). A first word under four
+    characters is too short to name a vendor and never matches on its own."""
     a, b = (re.sub(r"[^a-z0-9]", "", x.lower()) for x in (check, other))
-    return bool(a and b) and (a.startswith(b) or b.startswith(a))
+    if not (a and b):
+        return False
+    words = re.findall(r"[a-z0-9]+", check.lower())
+    first = words[0] if words else ""
+    return a.startswith(b) or b.startswith(a) or (
+        len(first) >= 4 and b.startswith(first))
 
 
 def limited_hint(reviewers: list[str]) -> str:
@@ -2721,10 +2728,13 @@ def _coderabbit_notes(account: str, repo: str | None) -> list[tuple[str, dict]]:
                 except json.JSONDecodeError as exc:
                     raise ToolError(f"{name}#{number}: unreadable comment "
                                     f"data from gh ({exc})") from exc
-        # Each review CodeRabbit submitted is one review event; the single
-        # walkthrough comment shows only the latest.
+        # Each review CodeRabbit WROTE is one review event; the single
+        # walkthrough comment shows only the latest. GitHub also files every
+        # reply the bot makes in a review thread as a "review" with an empty
+        # body: those spend no slot and are left out.
         out = gh("api", "--paginate", f"repos/{name}/pulls/{number}/reviews",
                  "--jq", f'.[] | select(.user.login == "{CODERABBIT_LOGIN}")'
+                         ' | select((.body // "") | test("[^[:space:]]"))'
                          ' | {user, kind: "review", created_at: .submitted_at}')
         for line in out.splitlines():
             line = line.strip()

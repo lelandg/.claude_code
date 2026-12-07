@@ -2084,6 +2084,9 @@ def test_coderabbit_notes_reads_merged_and_closed_prs(monkeypatch):
     notes = pt._coderabbit_notes("acme", None)
     assert [ref for ref, _ in notes] == ["acme/a#9", "acme/a#9"]
     assert [c.get("kind") for _, c in notes] == [None, "review"]
+    # Thread replies arrive as body-less "reviews": filtered out in the query.
+    reviews_call = next(a for a in calls if a[2].endswith("/reviews"))
+    assert 'test("[^[:space:]]")' in reviews_call[reviews_call.index("--jq") + 1]
     search = calls[0]
     # Any state (a merged PR's note still holds for its hour), the whole
     # account, bounded by the lookback.
@@ -2236,6 +2239,11 @@ def test_another_owed_reviewer_does_not_clear_a_rate_limit_hold():
     assert pr.reviewed_head and pr.limited_reviewers == ["CodeRabbit"]
     assert pt.classify(pr, NOW, ME).state == "FAILING"
     assert pt.same_reviewer("CodeRabbit", "coderabbitai")
+    # A check name with a suffix is still that vendor's check.
+    assert pt.same_reviewer("CodeRabbit Review", "coderabbitai")
+    assert pt.same_reviewer("CodeRabbit Review", "CodeRabbit Review")
+    assert not pt.same_reviewer("CodeRabbit Review", "copilot-pull-request-reviewer")
+    assert not pt.same_reviewer("AI review", "aider-bot")
     assert not pt.same_reviewer("CodeRabbit", "copilot-pull-request-reviewer")
     assert not pt.same_reviewer("CodeRabbit", "")
 
