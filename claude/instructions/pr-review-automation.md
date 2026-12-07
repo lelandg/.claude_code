@@ -106,8 +106,24 @@ push that was itself rate limited, and `@coderabbitai rate limit`. Source:
 `docs.coderabbit.ai/management/rate-limits` (read 2026-12-06; the bands are
 the vendor's and can change). Over the allowance a review is paused, or
 billed per reviewed file while the account's monthly usage cap has room. The
-cap is the account owner's to set; never raise it and never opt a review
-into credits.
+cap is the account owner's to set; never raise it.
+
+**While usage credits remain, do not wait** (2026-12-07). When the owner
+raises the cap they record the time in `~/.claude/land-pr.json` under
+`coderabbit_credits_since`, per account; only the owner sets or changes that key. From
+that time the allowance check exits `0` over the allowance too and prints
+`BILLED per reviewed file`: make the attempt, the review runs at once and is
+charged to the cap. CodeRabbit states the money left nowhere an agent can
+read, so the check goes by refusals: the first limit note newer than that
+time means the cap is spent. A check that reads the note records the
+refusal in `~/.claude/land-pr-state.json`, so run the check once after a
+refused review while its note is still there. From then on credits are
+off and the steps below apply as written (exit `3` while the allowance is
+used, exit `0` when an included review is free) until the owner raises the
+cap again and records a newer time. That time must not be in the future.
+Never edit the state file to turn credits back on. A billed review is still
+an attempt: the budget of three a PR, the two-round cap and the skip list
+all hold, and they are what keeps the cap from running out.
 
 **The budget: three attempts a PR, and fewer than 50 a week per account.**
 The steps below apply to a PR CodeRabbit reviews. One that skips it on
@@ -120,8 +136,9 @@ retry.
 2. **Check before each attempt.** Before `gh pr ready`, and before any push
    to a PR that is not a draft, run
    `python3 ~/.claude/skills/land-pr/pr_tool.py coderabbit --repo OWNER/NAME`.
-   Exit `3` means the account is limited: wait (`--wait 60`), do not spend
-   the attempt.
+   Exit `3` means the account is limited and no usage credits pay for the
+   review: wait (`--wait 60`), do not spend the attempt. Exit `0` with
+   `BILLED` in the line means go ahead on credits.
 3. **Mark ready once.** That is the first attempt. Wait 5 minutes, then read
    the `CodeRabbit` check's title on the PR's head. `Finished` is a review.
    `Review skipped` on a PR just marked ready, and not skipped on purpose,

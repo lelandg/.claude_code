@@ -2316,6 +2316,149 @@ def test_cmd_coderabbit_exit_codes(monkeypatch, capsys):
     assert "available" in capsys.readouterr().out
 
 
+def _cr_cap_note(minutes, updated, allowance=1):
+    # The note CodeRabbit posts for a review it refused with the cap spent
+    # (ChatMaster#133, 2026-12-07).
+    note = _cr_note(minutes, updated, allowance=allowance)
+    note["body"] = note["body"].replace(
+        "> Next included", "> Your organization has reached its usage "
+        "spending cap. Adjust your spending cap in the billing tab.\n"
+        "> Next included")
+    return note
+
+
+def test_coderabbit_credits_pay_for_a_review_over_the_allowance():
+    # The cap was raised after the last refusal: the live note still says
+    # when the next INCLUDED review is, but an attempt now is billed, not
+    # refused, so nothing waits.
+    note = _cr_cap_note(41, NOW - timedelta(minutes=20))
+    raised = NOW - timedelta(minutes=5)
+    lim = pt.coderabbit_limit("acme", [("acme/a#133", note)], NOW, raised)
+    assert lim.credits and lim.over(NOW) and not lim.waiting(NOW)
+    assert lim.free_at == NOW + timedelta(minutes=21)
+    # Without the config key the same note is a wait, as before.
+    assert pt.coderabbit_limit("acme", [("acme/a#133", note)], NOW).waiting(NOW)
+
+
+def test_coderabbit_credits_end_at_the_first_refusal_after_the_raise():
+    raised = NOW - timedelta(hours=3)
+    refused = _cr_cap_note(50, NOW - timedelta(minutes=10))
+    lim = pt.coderabbit_limit("acme", [("acme/a#1", refused)], NOW, raised)
+    assert not lim.credits and lim.waiting(NOW)
+    # ...and stay over once that note's own wait has passed: the estimate
+    # (signal 2) blocks again instead of being billed.
+    old = _cr_cap_note(5, NOW - timedelta(hours=2))
+    spent = _cr_walkthrough(NOW - timedelta(minutes=20))
+    lim = pt.coderabbit_limit("acme", [("acme/a#1", old), ("acme/a#2", spent)],
+                              NOW, raised)
+    assert not lim.credits and lim.estimated and lim.waiting(NOW)
+
+
+def test_coderabbit_credits_cover_the_estimate_too():
+    # Allowance 1/hour, the hour's review already ran, the only note is
+    # older than the raise: over the allowance by estimate, billed.
+    old = _cr_cap_note(52, NOW - timedelta(hours=19))
+    spent = _cr_walkthrough(NOW - timedelta(minutes=20))
+    lim = pt.coderabbit_limit("acme", [("acme/a#124", old), ("acme/a#131", spent)],
+                              NOW, NOW - timedelta(hours=1))
+    assert lim.credits and lim.estimated and lim.over(NOW) and not lim.waiting(NOW)
+
+
+def test_coderabbit_credits_stay_off_after_a_remembered_refusal():
+    # CodeRabbit overwrites its limit note at the PR's next review, and the
+    # note leaves the lookback after a day. The refusal a run remembered
+    # keeps credits off with no note left to read.
+    raised = NOW - timedelta(hours=30)
+    remembered = NOW - timedelta(hours=26)
+    spent = _cr_walkthrough(NOW - timedelta(minutes=20))
+    lim = pt.coderabbit_limit("acme", [("acme/a#2", spent)], NOW, raised, remembered)
+    assert not lim.credits
+    # A cap raised after that refusal turns them on again.
+    lim = pt.coderabbit_limit("acme", [("acme/a#2", spent)], NOW,
+                              NOW - timedelta(hours=1), remembered)
+    assert lim.credits
+
+
+def _credits_env(monkeypatch, tmp_path, table):
+    monkeypatch.setattr(pt, "datetime", _FrozenClock)
+    monkeypatch.setattr(pt, "config", lambda: {"coderabbit_credits_since": table})
+    monkeypatch.setenv("PR_TOOL_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(pt.time, "sleep", lambda s: pytest.fail("must not sleep"))
+
+
+def test_cmd_coderabbit_exits_0_and_says_billed_on_credits(monkeypatch, capsys, tmp_path):
+    raised = (NOW - timedelta(minutes=5)).isoformat()
+    _credits_env(monkeypatch, tmp_path, {"Acme": raised})
+    monkeypatch.setattr(pt, "_coderabbit_notes", lambda a, r: [
+        ("acme/a#1", _cr_cap_note(30, NOW - timedelta(minutes=10)))])
+    assert pt.cmd_coderabbit(repo="acme/a", wait=60) == 0
+    out = capsys.readouterr().out
+    assert "BILLED" in out and "next included review" in out
+    assert not (tmp_path / "state.json").exists()     # nothing refused since
+    # Another account's raise pays for nothing here.
+    monkeypatch.setattr(pt, "config", lambda: {"coderabbit_credits_since":
+                                               {"other-org": raised}})
+    assert pt.cmd_coderabbit(repo="acme/a") == 3
+    assert "limited" in capsys.readouterr().out
+
+
+def test_cmd_coderabbit_remembers_a_refusal_after_the_raise(monkeypatch, capsys, tmp_path):
+    _credits_env(monkeypatch, tmp_path,
+                 {"acme": (NOW - timedelta(hours=3)).isoformat()})
+    refused = _cr_cap_note(5, NOW - timedelta(hours=2))
+    spent = _cr_walkthrough(NOW - timedelta(minutes=20))
+    notes = {"v": [("acme/a#1", refused), ("acme/a#2", spent)]}
+    monkeypatch.setattr(pt, "_coderabbit_notes", lambda a, r: notes["v"])
+    assert pt.cmd_coderabbit(repo="acme/a") == 3
+    assert pt.coderabbit_refused_at("acme") == NOW - timedelta(hours=2)
+    # The note is gone (overwritten by that PR's next review): still limited.
+    notes["v"] = [("acme/a#1", _cr_note(5, NOW - timedelta(hours=23), allowance=1)),
+                  ("acme/a#2", spent)]
+    capsys.readouterr()
+    assert pt.cmd_coderabbit(repo="acme/a") == 3
+    assert "BILLED" not in capsys.readouterr().out
+    # An unreadable state file is an error, never "nothing remembered".
+    (tmp_path / "state.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(pt.ToolError):
+        pt.cmd_coderabbit(repo="acme/a")
+
+
+def test_coderabbit_remember_refusal_keeps_other_accounts_and_the_newest(
+        monkeypatch, tmp_path):
+    monkeypatch.setenv("PR_TOOL_STATE", str(tmp_path / "state.json"))
+    pt.coderabbit_remember_refusal("Acme", NOW)
+    pt.coderabbit_remember_refusal("other", NOW - timedelta(hours=1))
+    pt.coderabbit_remember_refusal("acme", NOW - timedelta(hours=5))   # older
+    assert pt.coderabbit_refused_at("acme") == NOW
+    assert pt.coderabbit_refused_at("other") == NOW - timedelta(hours=1)
+    assert [f.name for f in tmp_path.iterdir()] == ["state.json"]   # no lock, no tmp
+    # A lock another run holds is waited for, then reported, never ignored.
+    (tmp_path / "state.json.lock").write_text("", encoding="utf-8")
+    clock = iter(range(0, 1000, 6))
+    monkeypatch.setattr(pt.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(pt.time, "sleep", lambda s: None)
+    with pytest.raises(pt.ToolError):
+        pt.coderabbit_remember_refusal("acme", NOW + timedelta(hours=1))
+    assert pt.coderabbit_refused_at("acme") == NOW
+
+
+def test_coderabbit_credits_since_reads_the_config(monkeypatch):
+    cfg = {}
+    monkeypatch.setattr(pt, "config", lambda: cfg)
+    assert pt.coderabbit_credits_since("acme", NOW) is None
+    cfg["coderabbit_credits_since"] = {"Acme": "2026-11-11T12:34:00Z"}
+    at = pt.coderabbit_credits_since("acme", NOW + timedelta(days=60))
+    assert at == datetime(2026, 11, 11, 12, 34, tzinfo=timezone.utc)
+    assert pt.coderabbit_credits_since("other", NOW) is None
+    for bad in ("2026-11-11T12:34:00Z",                 # not per account
+                {"acme": "2026-11-11 06:34"},           # no zone
+                {"acme": 20261111}, {"acme": "yesterday"}, {"acme": None},
+                {"acme": (NOW + timedelta(minutes=1)).isoformat()}):   # future
+        cfg["coderabbit_credits_since"] = bad
+        with pytest.raises(pt.ToolError):
+            pt.coderabbit_credits_since("acme", NOW)
+
+
 def test_cmd_coderabbit_wait_sleeps_until_free(monkeypatch):
     monkeypatch.setattr(pt, "datetime", _FrozenClock)
     slept = []

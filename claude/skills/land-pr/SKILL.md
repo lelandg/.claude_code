@@ -46,7 +46,7 @@ plan: 10 an hour under 50 attempts, 1 an hour from 80), and adding seats does
 not raise it. An attempt is: a PR opened ready, a draft marked ready, **every
 push to a PR that is not a draft**, and each `@coderabbitai review` or `full
 review` comment. Over the limit, reviews pause, or bill per file while a
-usage cap has room, so never pass `--use-credits`. The rule and its reasons:
+usage cap has room. The rule and its reasons:
 `~/.claude/instructions/pr-review-automation.md`, "CodeRabbit's review
 allowance".
 
@@ -57,6 +57,21 @@ allowance".
   push to a PR that is not a draft**. Exit `3`: wait (`--wait MIN`), or keep
   the fixes local and push them together later. It prints the minutes left
   and the PR that set the limit.
+- **No wait while usage credits pay.** When the owner has raised the usage
+  spending cap, the config key `coderabbit_credits_since` in
+  `~/.claude/land-pr.json` maps that account to the time (ISO 8601 with a
+  zone): `{"coderabbit_credits_since": {"my-org": "2026-12-07T12:34:00Z"}}`.
+  From then on the check exits `0` over that account's allowance too and
+  prints `BILLED per reviewed file`: go ahead, the review runs now and is
+  charged to the cap. The time must not be in the future. The first review
+  CodeRabbit refuses after that time (its limit note) ends this by itself:
+  a check that reads the note records it in `~/.claude/land-pr-state.json`,
+  and from then on the check is what it was without the key (exit `3` while
+  the allowance is used, exit `0` when an included review is free) until
+  the owner raises the cap and puts a newer time in the key. So after a
+  refused review, run the check once while its note is still there. Only
+  the owner sets or changes that key; never edit the state file to turn
+  credits back on.
 - Aim for three attempts a PR: marking it ready, one push with every fix,
   and the lander's own version-bump push. The bump needs no check: if it is
   rate limited it costs nothing, and the review of the commit before it
