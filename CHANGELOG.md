@@ -3,6 +3,10 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.22.0] - 2026-12-07
+
+- `land-pr`: the CodeRabbit allowance check no longer waits while the account's usage credits pay for a review. Set `coderabbit_credits_since` in `~/.claude/land-pr.json` to turn it on.
+
 ## [0.21.4] - 2026-12-06
 
 - Review rounds are capped at two per pull request; later findings are fixed only when major.
