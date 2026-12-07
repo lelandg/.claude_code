@@ -122,7 +122,10 @@ RETRIGGER = {"coderabbit*": "comment `@coderabbitai full review` on the PR "
 # neutral check ("Review rate limited"), the same shape as a review it chose
 # to skip, so only the title tells "wait and ask again" from "no reviewer
 # here". Never waived: the review is owed once the allowance refills.
-LIMITED_TITLE = re.compile(r"rate.?limit", re.I)
+# "Review paused" is the same debt by another road: CodeRabbit stops
+# reviewing a PR on its own after several reviewed pushes, and a head pushed
+# after that gets no review until it is asked for.
+LIMITED_TITLE = re.compile(r"rate.?limit|review paused", re.I)
 # What to do about one, by check name pattern.
 LIMITED_HINT = {"coderabbit*": "run `pr_tool.py coderabbit --repo OWNER/NAME` "
                                "and, once a review is available, comment "
@@ -1375,9 +1378,10 @@ def classify(pr: PR, now: datetime, trusted: set[str],
         # and an advisory reviewer's review of the head does not stand in.
         names = ", ".join(pr.limited_reviewers)
         return verdict("WAITING" if since_review < MISSING_CHECK_MIN else "FAILING",
-                       f"{names} was rate limited on this head and has not "
-                       f"reviewed it: {limited_hint(pr.limited_reviewers)} "
-                       "(--accept-missing-review does not cover a rate limit)")
+                       f"{names} was rate limited or paused on this head and "
+                       f"has not reviewed it: {limited_hint(pr.limited_reviewers)} "
+                       "(--accept-missing-review does not cover a rate limit "
+                       "or a paused review)")
     if not pr.reviewed_head:
         # Bot authors (Dependabot) skip only the wait for a reviewer that has
         # never shown up; one that HAS acted on the PR is owed for them too.

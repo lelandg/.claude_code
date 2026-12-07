@@ -162,14 +162,63 @@ while another PR of the same account is waiting for its review. If PRs would
 wait more than a few hours, tell the user: the choices (raise the usage cap,
 skip more, slow down) are theirs.
 
+## Review rounds are capped at two
+
+Review has diminishing returns, and each round costs a metered review and
+ten minutes or more. One PR went through seven council rounds in two and a
+half hours; another took five CodeRabbit rounds, where the last three found
+one or two small things each. Two rounds, then stop:
+
+- **Council: one run before the PR opens, and at most one re-run.** Fix the
+  findings and go on. The re-run happens before merging under the test in
+  `AGENTS.md`: the commits since the first run hold something beyond review
+  fixes and the version bump. A review fix is a change that does what a
+  finding asked for, however it does it; it needs no re-run. Behaviour no
+  finding asked for is new work, even inside a commit labelled a fix, and
+  it is what the re-run is for.
+  If commits after the re-run would call for a third run, stop: the PR is
+  still growing. Ask the owner, or move the new work to its own PR. This is how
+  the "re-run it once before merging" sentence in `AGENTS.md` is applied:
+  once.
+- **CodeRabbit: the review when the PR is marked ready, and the review of
+  the one push that fixes its findings.** That is rounds one and two.
+- **After round two, fix only what is major**: a security hole, lost or
+  corrupted data, a wrong result a user would see, a crash, a hang or
+  another availability failure, a broken build or test, a change that
+  breaks a written rule (an error that is not logged, for example), or two
+  rule files that contradict each other.
+- **A major finding is always fixed, whenever it arrives.** Put the major
+  fixes from one review into one push, and read that push's review for
+  major findings only. If it raises another major finding, fix that too, the
+  same way; there is no limit on major fixes. What the cap ends is fixing
+  the rest.
+- **Everything else from round two onwards is answered, not fixed.** Reply
+  in the thread with the reason, open a GitHub issue when the finding is
+  real and worth doing later (link it in the reply), and resolve the thread.
+  A nit, a style preference, or a hypothetical gets a one-line reply and no
+  issue.
+- **Not capped:** a PR that touches auth, billing or a data migration is
+  reviewed until a round comes back clean.
+- **A paused review is still owed.** After several reviewed pushes
+  CodeRabbit pauses itself, and the next head shows a check titled
+  `Review paused`. The lander holds that head like a rate-limited one.
+  Check the allowance (`pr_tool.py coderabbit --repo OWNER/NAME`), then
+  comment `@coderabbitai review` once: it reviews that head (seen working
+  2026-12-06). If the check still says `Review paused` five minutes later,
+  the head was already recorded: comment `@coderabbitai full review` once. `@coderabbitai resume` instead turns automatic reviews back
+  on for later pushes, which a PR past round two does not need.
+
+Say in the PR body what was deferred: `Deferred after round two: #<issue>, ...`.
+
 ## Notes
 
 - The council review, and any additional local review, runs before push; it
   does not replace waiting for the automated PR review.
 - CodeRabbit retries are commands, not new commits: `@coderabbitai full
   review` for a failed, cancelled or missing review on a head,
-  `@coderabbitai resume` for a paused one. A plain `@coderabbitai review` is
-  incremental and does nothing on a head it has already recorded.
+  `@coderabbitai review` for a paused one ("Review rounds are capped at
+  two" above). A plain `@coderabbitai review` is incremental and does
+  nothing on a head it has already recorded.
 - To watch a PR without triggering autofix, put `skip-auto-fix` on its own
   line in the PR body (`~/.claude/instructions/github-issues.md`).
 
@@ -204,8 +253,9 @@ plus uncommitted edits, so once the branch is pushed it skips the PR's
 earlier commits.
 
 Sequence: implement → tests green → commit → review council → reconcile/fix →
-commit the fixes and review them again → push → draft PR → checks green →
-mark ready → the repo's automated reviewers → one push of fixes → land.
+commit the fixes (one council re-run at most; "Review rounds are capped at
+two" above) → push → draft PR → checks green → mark ready → the repo's
+automated reviewers → one push of fixes → land.
 
 **Which automated reviewer that is varies by repo, so read the repo's own
 `AGENTS.md` rather than assuming.** A repo's `AGENTS.md` adds reviewers to

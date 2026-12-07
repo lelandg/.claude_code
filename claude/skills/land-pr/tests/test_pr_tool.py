@@ -2185,6 +2185,19 @@ def _limited_node(title, pushed):
     return node
 
 
+def test_a_paused_review_is_owed_like_a_rate_limited_one():
+    # lelandg/.claude_code#38 (2026-12-06): after four reviewed pushes
+    # CodeRabbit paused itself, and the next head showed a neutral check
+    # titled "Review paused". Nothing reviews that head until it is asked.
+    old = _pr(_limited_node("Review paused", NOW - timedelta(hours=2)))
+    assert old.limited_reviewers == ["CodeRabbit"]
+    v = pt.classify(old, NOW, ME, accept_missing=True)
+    assert v.state == "FAILING" and "`@coderabbitai review`" in v.reasons[0]
+    # A review CodeRabbit chose to skip (a draft, a label) is not a debt.
+    skipped = _pr(_limited_node("Review skipped", NOW - timedelta(hours=2)))
+    assert skipped.limited_reviewers == []
+
+
 def test_a_rate_limited_head_never_lands_as_no_reviewer_here():
     # Seen twice on 2026-12-06: CodeRabbit was rate limited from
     # the PR's first commit, so it never "acted" on the PR, and after the

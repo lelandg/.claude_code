@@ -74,9 +74,10 @@ allowance".
   account limited once they fill it (marked `estimated`). With no limit note
   in 24 hours the allowance is unknown and nothing is estimated: `review
   available` then means "nothing says otherwise".
-- **A head CodeRabbit was rate limited on is owed its review.** `status` and
-  `land` report it WAITING, then `FAILING`, and `--accept-missing-review`
-  does not cover it. When `coderabbit` exits `0`, comment `@coderabbitai
+- **A head CodeRabbit was rate limited on is owed its review**, and so is
+  one whose check says `Review paused` (CodeRabbit pauses itself after
+  several reviewed pushes). `status` and `land` report it WAITING, then
+  `FAILING`, and `--accept-missing-review` does not cover it. When `coderabbit` exits `0`, comment `@coderabbitai
   review` on the PR once. To skip CodeRabbit on purpose, say so when the PR
   opens (the instructions file above, "Which PRs skip CodeRabbit"), never by
   waiving a limit afterwards.
@@ -262,7 +263,9 @@ so waiting for it never ends.
   "review" with an empty body (GitHub files every reply in a review thread
   as one, on the head); and a skipped or neutral reviewer check, which is
   the reviewer saying it did NOT review that commit (CodeRabbit reports
-  "Review paused" that way: comment `@coderabbitai resume`; for a failed,
+  "Review paused" that way: check the allowance with `coderabbit`, then
+  comment `@coderabbitai review` once, and `@coderabbitai full review` if
+  the check still says paused five minutes later; for a failed,
   cancelled or missing review on the head, comment `@coderabbitai full
   review`. A plain `@coderabbitai review` is incremental and leaves an
   already-recorded head as it is). It is safe to run `land --apply` straight

@@ -213,7 +213,7 @@ Gates before merge, by the riskiest thing the change touches:
   GPT-6 Astra and Gemini 4 Neon through `agy`); a repo's `AGENTS.md` may add
   reviewers, never remove the council. Fix each finding or answer it in the
   PR body, naming the member. If substantive commits land afterwards
-  (anything beyond review fixes and the version bump), re-run it before
+  (anything beyond review fixes and the version bump), re-run it once before
   merging. Auth, billing, and data-migration PRs also get the adversarial
   pass. Runner and commands: `~/.claude/instructions/model-delegation.md`.
   Never make a PR wait on a review you cannot run: name the member that
@@ -326,7 +326,8 @@ Open the PR as a draft, mark it ready when green, wait for the review
 (2-5 minutes) and inspect its results and any autofix PR; on a repo with none, the council review of the committed diff
 stands in. **Which reviewer that is varies by repo — read the repo's own
 `AGENTS.md`**, and never treat a green reviewer check as "no findings": read
-the comments. Procedure: `~/.claude/instructions/pr-review-automation.md`.
+the comments. Procedure, and the two-round cap on reviews:
+`~/.claude/instructions/pr-review-automation.md`.
 
 ---
 
