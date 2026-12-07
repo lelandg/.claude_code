@@ -170,11 +170,12 @@ half hours; another took five CodeRabbit rounds, where the last three found
 one or two small things each. Two rounds, then stop:
 
 - **Council: one run before the PR opens, and at most one re-run.** Fix the
-  findings and go on. The re-run happens before merging when the commits
-  since the first run do either of two things: add work the council has not
-  seen (anything beyond review fixes and the version bump), or fix a finding
-  by adding new logic (a new branch, function or behaviour). A commit that
-  only corrects what a reviewer flagged, with no new logic, needs no re-run.
+  findings and go on. The re-run happens before merging under the test in
+  `AGENTS.md`: the commits since the first run hold something beyond review
+  fixes and the version bump. A review fix is a change that does what a
+  finding asked for, however it does it; it needs no re-run. Behaviour no
+  finding asked for is new work, even inside a commit labelled a fix, and
+  it is what the re-run is for.
   If commits after the re-run would call for a third run, stop: the PR is
   still growing. Ask the owner, or move the new work to its own PR. This is how
   the "re-run it once before merging" sentence in `AGENTS.md` is applied:
@@ -203,7 +204,8 @@ one or two small things each. Two rounds, then stop:
   `Review paused`. The lander holds that head like a rate-limited one.
   Check the allowance (`pr_tool.py coderabbit --repo OWNER/NAME`), then
   comment `@coderabbitai review` once: it reviews that head (seen working
-  2026-12-06). `@coderabbitai resume` instead turns automatic reviews back
+  2026-12-06). If the check still says `Review paused` five minutes later,
+  the head was already recorded: comment `@coderabbitai full review` once. `@coderabbitai resume` instead turns automatic reviews back
   on for later pushes, which a PR past round two does not need.
 
 Say in the PR body what was deferred: `Deferred after round two: #<issue>, ...`.

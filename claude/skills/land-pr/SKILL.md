@@ -264,7 +264,8 @@ so waiting for it never ends.
   as one, on the head); and a skipped or neutral reviewer check, which is
   the reviewer saying it did NOT review that commit (CodeRabbit reports
   "Review paused" that way: check the allowance with `coderabbit`, then
-  comment `@coderabbitai review` once; for a failed,
+  comment `@coderabbitai review` once, and `@coderabbitai full review` if
+  the check still says paused five minutes later; for a failed,
   cancelled or missing review on the head, comment `@coderabbitai full
   review`. A plain `@coderabbitai review` is incremental and leaves an
   already-recorded head as it is). It is safe to run `land --apply` straight
