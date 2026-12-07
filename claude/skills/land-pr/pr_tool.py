@@ -2633,11 +2633,15 @@ def cmd_threads(ref: str, resolve: list[str] | None = None, **_: object) -> int:
 #   {"coderabbit_credits_since": {"my-org": "2026-12-07T12:34:00Z"}}
 # From then until a limit note newer than it appears, an attempt over the
 # allowance is billed, not refused, and there is nothing to wait for. The
-# first refusal after that time ends it by itself, and stays ended: the
-# refusal is written to the state file (CR_STATE_PATH), because CodeRabbit
-# overwrites its note at the PR's next review and the note leaves the
-# lookback after a day. Only a newer time in the config turns credits on
-# again.
+# first refusal after that time ends it by itself, and stays ended: a run
+# that reads the note writes the refusal to the state file (CR_STATE_PATH),
+# because CodeRabbit overwrites its note at the PR's next review and the note
+# leaves the lookback after a day. Only a newer time in the config turns
+# credits on again. With credits ended the check is what it was without the
+# key: exit 3 while the allowance is used, exit 0 when an included review is
+# free. A refusal no run read while its note was there is not remembered;
+# the next attempt over the allowance is then refused once more, which
+# CodeRabbit does not count or bill, and that note is read instead.
 # Known gap: notes are read on the signed-in developer's own pull requests
 # (the allowance is per developer), while the cap belongs to the account. A
 # cap spent by someone else's review is seen only at this developer's first
@@ -2706,11 +2710,12 @@ def coderabbit_credits_since(account: str,
                     '{"my-org": "2026-12-07T12:34:00Z"}')
     if not isinstance(table, dict):
         raise bad
+    absent = object()
     value = next((v for k, v in table.items()
-                  if str(k).lower() == account.lower()), None)
-    if value is None:
+                  if str(k).lower() == account.lower()), absent)
+    if value is absent:
         return None
-    if not isinstance(value, str):
+    if not isinstance(value, str):      # a listed account with null is a typo
         raise bad
     try:
         at = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
@@ -2719,7 +2724,7 @@ def coderabbit_credits_since(account: str,
     if at.tzinfo is None:
         raise bad
     now = now or datetime.now(timezone.utc)
-    if at > now + timedelta(minutes=5):
+    if at > now:
         raise ToolError(f"coderabbit_credits_since for {account} is in the "
                         f"future ({value}): it is the time the cap WAS raised")
     return at
@@ -2756,14 +2761,42 @@ def coderabbit_refused_at(account: str) -> datetime | None:
 
 
 def coderabbit_remember_refusal(account: str, at: datetime) -> None:
-    data = _cr_state()
-    data.setdefault("coderabbit_refused", {})[account.lower()] = at.isoformat()
+    """Record ``at`` as ``account``'s last refusal, keeping a newer one
+    already there. Sessions run this at the same time, so the read, the
+    merge and the replacement happen under one lock: without it the second
+    writer drops the first one's account."""
     path = _cr_state_path()
+    lock = path.with_name(path.name + ".lock")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                break
+            except FileExistsError:
+                # A lock left by a run that died is not held by anyone.
+                try:
+                    if time.time() - lock.stat().st_mtime > 60:
+                        lock.unlink()
+                        continue
+                except FileNotFoundError:
+                    continue
+                if time.monotonic() > deadline:
+                    raise ToolError(f"{lock} is held by another run; the "
+                                    "refusal was not recorded, run again")
+                time.sleep(0.1)
+        try:
+            data = _cr_state()
+            known = coderabbit_refused_at(account)
+            if known is None or at > known:
+                data.setdefault("coderabbit_refused", {})[account.lower()] = (
+                    at.isoformat())
+                tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+                tmp.replace(path)
+        finally:
+            lock.unlink(missing_ok=True)
     except OSError as exc:
         # Not remembered means credits could come back on by themselves.
         raise ToolError(f"cannot write {path}: {exc}") from exc

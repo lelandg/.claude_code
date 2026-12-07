@@ -115,10 +115,13 @@ that time the allowance check exits `0` over the allowance too and prints
 `BILLED per reviewed file`: make the attempt, the review runs at once and is
 charged to the cap. CodeRabbit states the money left nowhere an agent can
 read, so the check goes by refusals: the first limit note newer than that
-time means the cap is spent, and the check goes back to exit `3` and the
-waits below until the owner raises the cap again and records a newer time
-(the check remembers the refusal in `~/.claude/land-pr-state.json`; never
-edit that file to turn credits back on). A billed review is still
+time means the cap is spent. A check that reads the note records the
+refusal in `~/.claude/land-pr-state.json`, so run the check once after a
+refused review while its note is still there. From then on credits are
+off and the steps below apply as written (exit `3` while the allowance is
+used, exit `0` when an included review is free) until the owner raises the
+cap again and records a newer time. That time must not be in the future.
+Never edit the state file to turn credits back on. A billed review is still
 an attempt: the budget of three a PR, the two-round cap and the skip list
 all hold, and they are what keeps the cap from running out.
 

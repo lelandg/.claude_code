@@ -2423,6 +2423,25 @@ def test_cmd_coderabbit_remembers_a_refusal_after_the_raise(monkeypatch, capsys,
         pt.cmd_coderabbit(repo="acme/a")
 
 
+def test_coderabbit_remember_refusal_keeps_other_accounts_and_the_newest(
+        monkeypatch, tmp_path):
+    monkeypatch.setenv("PR_TOOL_STATE", str(tmp_path / "state.json"))
+    pt.coderabbit_remember_refusal("Acme", NOW)
+    pt.coderabbit_remember_refusal("other", NOW - timedelta(hours=1))
+    pt.coderabbit_remember_refusal("acme", NOW - timedelta(hours=5))   # older
+    assert pt.coderabbit_refused_at("acme") == NOW
+    assert pt.coderabbit_refused_at("other") == NOW - timedelta(hours=1)
+    assert [f.name for f in tmp_path.iterdir()] == ["state.json"]   # no lock, no tmp
+    # A lock another run holds is waited for, then reported, never ignored.
+    (tmp_path / "state.json.lock").write_text("", encoding="utf-8")
+    clock = iter(range(0, 1000, 6))
+    monkeypatch.setattr(pt.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(pt.time, "sleep", lambda s: None)
+    with pytest.raises(pt.ToolError):
+        pt.coderabbit_remember_refusal("acme", NOW + timedelta(hours=1))
+    assert pt.coderabbit_refused_at("acme") == NOW
+
+
 def test_coderabbit_credits_since_reads_the_config(monkeypatch):
     cfg = {}
     monkeypatch.setattr(pt, "config", lambda: cfg)
@@ -2433,8 +2452,8 @@ def test_coderabbit_credits_since_reads_the_config(monkeypatch):
     assert pt.coderabbit_credits_since("other", NOW) is None
     for bad in ("2026-11-11T12:34:00Z",                 # not per account
                 {"acme": "2026-11-11 06:34"},           # no zone
-                {"acme": 20261111}, {"acme": "yesterday"},
-                {"acme": (NOW + timedelta(days=2)).isoformat()}):   # future
+                {"acme": 20261111}, {"acme": "yesterday"}, {"acme": None},
+                {"acme": (NOW + timedelta(minutes=1)).isoformat()}):   # future
         cfg["coderabbit_credits_since"] = bad
         with pytest.raises(pt.ToolError):
             pt.coderabbit_credits_since("acme", NOW)
