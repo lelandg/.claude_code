@@ -115,9 +115,10 @@ first week, after which nothing is scanned. Run it on the committed branch,
 at the same point as the review council:
 
 ```bash
-sh ~/.githooks/snyk-code-pr.sh -C <repo>
+sh "$(git config --global core.hooksPath)/snyk-code-pr.sh" -C <repo>
 ```
 
+(`install.sh` copies the script to the folder `core.hooksPath` names, `~/.githooks` by default.)
 It spends one test per head commit, and none when the branch changes nothing
 Snyk Code analyzes. Exit `0` is clean or not needed, `1` is findings (triage
 them the same day), `3` means it did **not** scan (cap reached, no CLI, a
@@ -127,7 +128,7 @@ fixes. The script ships in this repository: `tools/githooks/README.md`.
 
 Before a PR: `snyk test` when the PR adds, removes, or upgrades a dependency;
 `snyk code test` (through the script above) when it changes application
-source in a language Snyk Code covers. A docs-, config-, or test-only PR gets neither Snyk test — CI's free
+source in a language Snyk Code covers. A docs- or config-only PR gets neither Snyk test (the script decides by file type, so a PR that changes only test source is still scanned) — CI's free
 scanners still run. Report what ran and what it found in the PR body.
 
 **Sweep Dependabot before every PR.** Checking the queue is part of opening a

@@ -3,7 +3,7 @@
 # source gate, and the secret gate. Runs the CANONICAL hook next to this script
 # (not the installed copy) in a throwaway repo. No Snyk quota is spent: most
 # cases use SNYK_HOOK_MODE=off, and the end-to-end cases put a stub `snyk`
-# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T65). Needs git, node, and gitleaks on PATH.
+# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T67). Needs git, node, and gitleaks on PATH.
 #
 #   sh tools/githooks/test-pre-commit.sh
 #
@@ -407,6 +407,22 @@ ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
 expect "T65 skip-worktree file (sparse checkout) -> refused (exit 3), not spent" "$rc$ran" 30
 saw   "T65a ... and says why" "$out" "sparse checkout"
 g update-index --no-skip-worktree pr6b.ts
+# assume-unchanged hides an edit: git status is clean, the file is not the head.
+g update-index --assume-unchanged pr6b.ts
+printf 'export const hidden = 1
+' >> "$T/pr6b.ts"
+: > "$LOG"; out=$(prs); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T66 assume-unchanged file with an edit -> refused (exit 3), not spent" "$rc$ran" 30
+g update-index --no-assume-unchanged pr6b.ts; reset_tree
+# An untracked root .gitignore can hide committed source from older Snyk CLIs.
+printf 'pr6b.ts
+' > "$T/.gitignore"
+: > "$LOG"; out=$(prs); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T67 untracked root .gitignore -> refused (exit 3), not spent" "$rc$ran" 30
+saw   "T67a ... and names the file" "$out" ".gitignore"
+rm -f "$T/.gitignore"
 # Snyk's exit 3 is "no supported files": not a clean scan, and never a pass.
 printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 3 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
 printf 'export const pr7 = 7\n' > "$T/pr7.ts"; g add pr7.ts; g commit -q --no-verify -m pr7

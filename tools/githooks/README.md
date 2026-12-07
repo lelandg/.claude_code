@@ -101,8 +101,21 @@ scanned at all.
 `snyk-code-pr.sh` moves the test to the pull-request boundary:
 
 ```bash
-sh ~/.githooks/snyk-code-pr.sh -C <repo> [<base ref>]
+sh "$(git config --global core.hooksPath)/snyk-code-pr.sh" -C <repo> [<base ref>]
 ```
+
+`install.sh` copies the script next to the hooks, so the command reads the
+folder from `core.hooksPath` and works for the default `~/.githooks` and for
+a custom destination alike.
+
+The script decides by file type, not by what a file is for: a branch that
+changes only test source is still scanned.
+
+**If you run `SNYK_HOOK_MODE=block`, read this before upgrading.** Block mode
+used to stop a commit on a fresh Snyk Code finding. It no longer asks for a
+fresh scan at commit time, and `snyk-code-pr.sh` reports a finding (exit 1)
+but cannot stop a pull request from opening. To keep the commit-time block,
+set `SNYK_HOOK_CODE_AT_COMMIT=1` as well.
 
 - Nothing Snyk Code analyzes in the branch's diff against the base: no test
   is spent.
@@ -110,13 +123,14 @@ sh ~/.githooks/snyk-code-pr.sh -C <repo> [<base ref>]
   the repository's common git directory, so every worktree shares it, and a
   second run on the same head reuses it, clean or not.
 - The working tree must match the head: Snyk reads files, not commits, so
-  uncommitted changes, untracked source, an uncommitted `.dcignore` or
-  `.snyk`, and a sparse checkout (skip-worktree files) are refused.
+  uncommitted changes, untracked source, an uncommitted `.dcignore`, `.snyk`
+  or root `.gitignore`, and files flagged skip-worktree (a sparse checkout)
+  or assume-unchanged are refused.
 - One scan at a time per repository (a lock directory beside the verdicts).
 
 | Exit | Meaning |
 |---|---|
-| `0` | clean, or no scan needed |
+| `0` | clean, no scan needed, or Snyk Code found no files it supports (the message says which) |
 | `1` | findings at `SNYK_HOOK_SEVERITY` or above |
 | `3` | **not scanned**: cap reached, no `snyk` CLI, a tree that differs from the head, a scan error. Never report this as a pass |
 

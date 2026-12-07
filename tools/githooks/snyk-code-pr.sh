@@ -30,7 +30,8 @@
 # is checked again after the scan, which takes a minute or two.
 #
 # Exit codes:
-#   0  clean, or no scan needed
+#   0  clean, no scan needed, or Snyk Code found no files it supports (the
+#      message says which)
 #   1  Snyk Code found issues at SNYK_HOOK_SEVERITY (default high) or above
 #   3  NOT scanned: cap reached, no snyk CLI, a working tree that differs
 #      from the head, a scan error, or a bad argument. Never report this as
@@ -121,19 +122,23 @@ tree_differs() {
     echo "git status failed, so the working tree could not be compared with the head"
   elif [ -n "$_st" ]; then
     echo "uncommitted changes to tracked files; commit first"
-  elif git ls-files -t 2>/dev/null | grep -q '^S '; then
-    # skip-worktree: git reports the tree clean while the file is absent from
-    # it (a sparse checkout), so Snyk would not read source the head contains.
-    echo "sparse checkout or skip-worktree files, which Snyk would not read; scan from a full checkout"
+  elif git ls-files -v 2>/dev/null | grep -q '^[a-zS] '; then
+    # Two index flags make git call a tree clean when it is not the head.
+    # skip-worktree (S, a sparse checkout): the file may be absent, so Snyk
+    # would not read source the head contains. assume-unchanged (a lowercase
+    # tag): git does not compare the file, so an edit to it is invisible.
+    echo "sparse checkout, skip-worktree or assume-unchanged files, which git does not compare with the head; scan from a full, unflagged checkout"
   elif ! git ls-files --others --exclude-standard >/dev/null 2>&1; then
     echo "git ls-files failed, so untracked files could not be listed"
   elif git ls-files --others --exclude-standard -z 2>/dev/null | tr '\0' '\n' | has_snyk_code_file; then
     echo "untracked source files, which Snyk would scan too; commit, remove or ignore them first"
   else
-    # Snyk Code reads these two to decide what it scans. A copy that is not in
-    # the head (untracked or git-ignored) would shape a verdict saved for the
-    # head. A tracked copy with edits is caught by `git status` above.
-    for _f in .dcignore .snyk; do
+    # Snyk Code reads these to decide what it scans (.gitignore only in CLI
+    # versions before 1.1307.0, and this script does not pin one). A copy
+    # that is not in the head (untracked or git-ignored) would shape a
+    # verdict saved for the head. A tracked copy with edits is caught by
+    # `git status` above.
+    for _f in .dcignore .snyk .gitignore; do
       if [ -e "$_f" ] && ! git ls-files --error-unmatch -- "$_f" >/dev/null 2>&1; then
         echo "$_f is not committed, and Snyk Code reads it to choose what it scans; commit or remove it first"
         break
@@ -206,11 +211,14 @@ stamp() {
     && mv "$STAMPS.tmp.$$" "$STAMPS"
 }
 case $rc in
-  0) stamp pass; log "Snyk Code: clean at $SEVERITY+"; exit 0 ;;
-  1) stamp fail; log "Snyk Code found $SEVERITY+ issues. Triage them the same day; a finding is never ignored"; exit 1 ;;
+  0) stamp pass || log "the verdict could not be saved ($STAMPS); the next run scans this head again"
+     log "Snyk Code: clean at $SEVERITY+"; exit 0 ;;
+  1) stamp fail || log "the finding could NOT be saved ($STAMPS): an older verdict for this head may still be on file, so fix that file or scan with SNYK_CODE_FORCE=1"
+     log "Snyk Code found $SEVERITY+ issues. Triage them the same day; a finding is never ignored"; exit 1 ;;
   3) if [ "$SAVED" = fail ]; then
        no_verdict "Snyk Code reported no supported files (exit 3) on a head with a saved finding; that is not a clean scan"
      fi
-     stamp none; log "Snyk Code: no supported files, nothing to scan"; exit 0 ;;
+     stamp none || log "the verdict could not be saved ($STAMPS); the next run tries this head again"
+     log "Snyk Code: no supported files, nothing to scan"; exit 0 ;;
   *) no_verdict "Snyk Code error (exit $rc); no verdict. Snyk Code NOT run to completion" ;;
 esac

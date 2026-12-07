@@ -294,7 +294,7 @@ Three layers, cheapest first:
 |---|---|---|---|
 | `gitleaks` on the staged diff | free, ~1 s | **yes, always** | every commit |
 | Snyk Open Source | metered | no, by default | only a manifest whose *resolved dependencies* changed |
-| Snyk Code | metered | exit 1 on findings | **not at commit time**: once per branch head, before the pull request, with `sh ~/.githooks/snyk-code-pr.sh -C <repo>` |
+| Snyk Code | metered | exit 1 on findings | **not at commit time**: once per branch head, before the pull request, with `sh "$(git config --global core.hooksPath)/snyk-code-pr.sh" -C <repo>` |
 
 The secret gate **fails closed**: a secret blocks the commit, and so does a scan
 that could not be trusted — `gitleaks` missing from PATH, or a scan that
