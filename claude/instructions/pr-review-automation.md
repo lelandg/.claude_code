@@ -189,8 +189,11 @@ one or two small things each. Two rounds, then stop:
   reviewed until a round comes back clean.
 - **A paused review is still owed.** After several reviewed pushes
   CodeRabbit pauses itself, and the next head shows a check titled
-  `Review paused`. The lander holds that head like a rate-limited one;
-  comment `@coderabbitai review` once to get its review.
+  `Review paused`. The lander holds that head like a rate-limited one.
+  Check the allowance (`pr_tool.py coderabbit --repo OWNER/NAME`), then
+  comment `@coderabbitai review` once: it reviews that head (seen working
+  2026-12-06). `@coderabbitai resume` instead turns automatic reviews back
+  on for later pushes, which a PR past round two does not need.
 
 Say in the PR body what was deferred: `Deferred after round two: #<issue>, ...`.
 
@@ -200,8 +203,9 @@ Say in the PR body what was deferred: `Deferred after round two: #<issue>, ...`.
   does not replace waiting for the automated PR review.
 - CodeRabbit retries are commands, not new commits: `@coderabbitai full
   review` for a failed, cancelled or missing review on a head,
-  `@coderabbitai resume` for a paused one. A plain `@coderabbitai review` is
-  incremental and does nothing on a head it has already recorded.
+  `@coderabbitai review` for a paused one ("Review rounds are capped at
+  two" above). A plain `@coderabbitai review` is incremental and does
+  nothing on a head it has already recorded.
 - To watch a PR without triggering autofix, put `skip-auto-fix` on its own
   line in the PR body (`~/.claude/instructions/github-issues.md`).
 
