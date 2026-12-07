@@ -29,10 +29,57 @@ python3 $T sweep                          # dry run of the whole backlog
 python3 $T sweep --apply                  # close superseded, land all READY
 python3 $T threads OWNER/NAME#N           # unresolved review threads, with ids
 python3 $T threads OWNER/NAME#N --resolve ID [ID ...]
+python3 $T coderabbit --repo OWNER/NAME   # is a CodeRabbit review free now?
+python3 $T coderabbit --owner LOGIN --wait 60   # sleep until it is (max 60 min)
 ```
 
 Exit codes: `0` done or nothing to do, `1` refused or failed, `3` waiting on
-checks, `10` work pending (`status`, `sweep` dry run).
+checks or on CodeRabbit's review limit, `10` work pending (`status`, `sweep`
+dry run).
+
+## CodeRabbit's review limit: draft first, check before each attempt
+
+CodeRabbit allows each developer a number of reviews **per hour, per
+account** (the organization or user that owns the repo, across all its
+repos). The number shrinks with the past 7 days of review attempts (Advanced
+plan: 10 an hour under 50 attempts, 1 an hour from 80), and adding seats does
+not raise it. An attempt is: a PR opened ready, a draft marked ready, **every
+push to a PR that is not a draft**, and each `@coderabbitai review` or `full
+review` comment. Over the limit, reviews pause, or bill per file while a
+usage cap has room, so never pass `--use-credits`. The rule and its reasons:
+`~/.claude/instructions/pr-review-automation.md`, "CodeRabbit's review
+allowance".
+
+- **Open every PR as a draft** (`gh pr create --draft`). A draft, and every
+  push to it, costs nothing. Mark it ready (`gh pr ready`) once the council
+  is reconciled and the checks are green.
+- Run `coderabbit --repo OWNER/NAME` **before `gh pr ready` and before every
+  push to a PR that is not a draft**. Exit `3`: wait (`--wait MIN`), or keep
+  the fixes local and push them together later. It prints the minutes left
+  and the PR that set the limit.
+- Aim for three attempts a PR: marking it ready, one push with every fix,
+  and the lander's own version-bump push. The bump needs no check: if it is
+  rate limited it costs nothing, and the review of the commit before it
+  still covers the head.
+- A PR that skips CodeRabbit on purpose spends no attempts and needs no
+  check.
+- Several sessions share one account's allowance. When a slot opens, decide
+  which PR takes it and tell the other sessions.
+- What the check reads: CodeRabbit's own comments on the pull requests the
+  signed-in account opened in that account in the last 24 hours, **in any
+  state** (the allowance is per developer). A limit note ("Next
+  included review available in N minutes") counts until its time passes,
+  also on a PR since merged. With the allowance the latest note states, it
+  also counts the reviews run in the last 60 minutes, and reports the
+  account limited once they fill it (marked `estimated`). With no limit note
+  in 24 hours the allowance is unknown and nothing is estimated: `review
+  available` then means "nothing says otherwise".
+- **A head CodeRabbit was rate limited on is owed its review.** `status` and
+  `land` report it WAITING, then `FAILING`, and `--accept-missing-review`
+  does not cover it. When `coderabbit` exits `0`, comment `@coderabbitai
+  review` on the PR once. To skip CodeRabbit on purpose, say so when the PR
+  opens (the instructions file above, "Which PRs skip CodeRabbit"), never by
+  waiving a limit afterwards.
 
 **Exit 3 means run the same command again.** `land` reads its state from the
 PR: a run that pushed the bump and timed out waiting for CI is finished by

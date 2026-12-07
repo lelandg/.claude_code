@@ -7,12 +7,19 @@
     pr_tool.py sweep   [--repo OWNER/NAME] [--owner LOGIN ...] [--apply]
                        [--max N] [--wait MIN]
     pr_tool.py threads OWNER/NAME#N [--resolve ID ...]
+    pr_tool.py coderabbit [--repo OWNER/NAME] [--owner LOGIN ...] [--wait MIN]
 
 Standard library plus the `gh` and `git` CLIs. Read-only until --apply (or
 --resolve) is passed.
 
-Exit codes: 0 done or nothing to do; 1 refused or error; 3 waiting on checks
-(re-run the same command); 10 work is pending (status, sweep dry run).
+Exit codes: 0 done or nothing to do; 1 refused or error; 3 waiting on checks,
+or on CodeRabbit's review limit (re-run the same command); 10 work is pending
+(status, sweep dry run).
+
+Run `coderabbit` before marking a draft PR ready and before every push to a
+PR that is not a draft: each is a review attempt against an hourly allowance
+shared by the whole account, and over it reviews pause (or bill, with usage
+add-ons on). A draft costs nothing: open every PR as one.
 
 `land` is resumable. It reads all of its state from the pull request, so a run
 that stops while checks are pending is finished by running it again, from any
@@ -32,7 +39,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -109,6 +116,29 @@ ADVISORY_CHECKS = ["greptile*"]
 RETRIGGER = {"coderabbit*": "comment `@coderabbitai full review` on the PR "
                             "once (a missing review only, never after "
                             "an ordinary push)"}
+
+# A reviewer check whose output title matches this did NOT review the head:
+# the account was over its review allowance. CodeRabbit reports it as a
+# neutral check ("Review rate limited"), the same shape as a review it chose
+# to skip, so only the title tells "wait and ask again" from "no reviewer
+# here". Never waived: the review is owed once the allowance refills.
+LIMITED_TITLE = re.compile(r"rate.?limit", re.I)
+# What to do about one, by check name pattern.
+LIMITED_HINT = {"coderabbit*": "run `pr_tool.py coderabbit --repo OWNER/NAME` "
+                               "and, once a review is available, comment "
+                               "`@coderabbitai review` on the PR once"}
+
+# CodeRabbit's hourly allowance is a rolling window: a review stops counting
+# this long after it ran.
+CR_WINDOW_MIN = 60
+# How far back `coderabbit` reads the account's pull requests, in ANY state:
+# a limit note or a review on a PR since merged or closed still counts
+# against the hour, and the last limit note in this span is the only public
+# statement of the account's current allowance.
+CR_LOOKBACK_HOURS = 24
+# The most pull requests one `coderabbit` run reads (one page of search
+# results). At that many it refuses instead of answering from a part.
+CR_MAX_PRS = 100
 
 # Commits the lander itself adds. They carry no new code to review, so review
 # evidence on the last commit before them still counts for the head.
@@ -414,14 +444,16 @@ query($owner:String!,$name:String!,$number:Int!){
         checkSuites(first:100){totalCount nodes{createdAt status conclusion
           workflowRun{event workflow{databaseId name}}}}
         statusCheckRollup{contexts(first:100){nodes{__typename
-          ... on CheckRun{name status conclusion}
+          ... on CheckRun{name status conclusion title}
           ... on StatusContext{context state}}}}}}}
       statusCheckRollup{contexts(first:100){totalCount nodes{__typename
-        ... on CheckRun{name status conclusion}
+        ... on CheckRun{name status conclusion title}
         ... on StatusContext{context state}}}}
       reviewThreads(first:100){totalCount nodes{id isResolved isOutdated path line
         comments(first:1){nodes{author{login} body url}}}}
       reviews(last:50){totalCount nodes{author{login} commit{oid} body}}
+      readied:timelineItems(last:1,itemTypes:[READY_FOR_REVIEW_EVENT]){
+        nodes{... on ReadyForReviewEvent{createdAt}}}
     }}}
 """
 
@@ -464,6 +496,7 @@ class PR:
     reviewer_active: bool = False          # a reviewer has acted on this PR
     active_reviewers: list[str] = field(default_factory=list)  # who, owed only
     expected_checks: list[str] = field(default_factory=list)  # ran earlier
+    limited_reviewers: list[str] = field(default_factory=list)  # rate limited
     running_workflows: list[str] = field(default_factory=list)  # unfinished
     unverifiable: list[str] = field(default_factory=list)  # truncated reads
     merge_commit: str | None = None
@@ -537,6 +570,38 @@ def is_owed_check(name: str) -> bool:
     """A reviewer check that, once it has run on a PR, the head must have."""
     return is_reviewer_check(name) and not any(
         fnmatchcase(name.lower(), p) for p in advisory_checks())
+
+
+def limited_checks(rollup: list[dict]) -> list[str]:
+    """Reviewer checks on the head that report a rate limit instead of a
+    review (see LIMITED_TITLE). Advisory reviewers are never owed one."""
+    return list(dict.fromkeys(
+        c.get("name") or "check" for c in rollup
+        if c.get("__typename") == "CheckRun"
+        and is_owed_check(c.get("name") or "")
+        and check_bucket(c)[1] != "pass"
+        and LIMITED_TITLE.search(c.get("title") or "")))
+
+
+def same_reviewer(check: str, other: str) -> bool:
+    """Is the bot login ``other`` the reviewer behind the check ``check``?
+    (A check is compared with another check by exact name, not here.) Compared on letters and digits only: one whole name is
+    the start of the other, or they share the check's first word (the check
+    "CodeRabbit Review" and the bot "coderabbitai"). A first word under four
+    characters is too short to name a vendor and never matches on its own."""
+    a, b = (re.sub(r"[^a-z0-9]", "", x.lower()) for x in (check, other))
+    if not (a and b):
+        return False
+    words = re.findall(r"[a-z0-9]+", check.lower())
+    first = words[0] if words else ""
+    return a.startswith(b) or b.startswith(a) or (
+        len(first) >= 4 and b.startswith(first))
+
+
+def limited_hint(reviewers: list[str]) -> str:
+    hints = [h for p, h in LIMITED_HINT.items()
+             if any(fnmatchcase(r.lower(), p) for r in reviewers)]
+    return "; ".join(hints) or "ask it again once its allowance refills"
 
 
 def retrigger_hint(reviewers: list[str]) -> str:
@@ -874,6 +939,21 @@ def head_facts(n: dict, commits: list[dict],
             is_owed_check(name) and b == "pass"
             for c in tail if c.get("oid") in covered for name, b in buckets(c))
 
+    # Has a reviewer that is OWED a review (not an advisory one) reviewed the
+    # head? `reviewed` above can be an advisory reviewer standing in where no
+    # owed one has acted; a rate-limited owed reviewer is not "has not acted".
+    # WHICH owed reviewers: one reviewer's review never answers for another
+    # that was rate limited on the same head.
+    head_bots = [
+        _bot_name((r.get("author") or {}).get("login") or "")
+        for r in owed_written if (r.get("commit") or {}).get("oid") in covered]
+    head_passed = [
+        name for name, b in head_checks if is_owed_check(name) and b == "pass"] + [
+        name for c in tail if c.get("oid") in covered
+        for name, b in buckets(c) if is_owed_check(name) and b == "pass"]
+    if commits and commits[-1].get("oid") != (n.get("headRefOid") or ""):
+        head_bots, head_passed = [], []
+
     expected: list[str] = []
     if not (mechanical_head and reviewed):
         for c in tail[:-1]:
@@ -882,6 +962,8 @@ def head_facts(n: dict, commits: list[dict],
                     expected.append(name)
 
     return {"pushed": pushed, "expected": expected, "reviewed": reviewed,
+            "head_bots": list(dict.fromkeys(head_bots)),
+            "head_passed": list(dict.fromkeys(head_passed)),
             "running": running, "active": active, "reviewers": reviewers,
             "review_clock": _when(commits[i]["committedDate"])
             if mechanical_head else pushed,
@@ -932,6 +1014,13 @@ def pr_from_node(repo: str, repo_node: dict,
                             "workflow run is known finished")
     commits_current = bool(commits) and \
         commits[-1].get("oid") == (n.get("headRefOid") or "")
+    # A reviewer skips a draft and starts when it is marked ready, so the wait
+    # for a review starts then, not when the head was pushed: a draft whose
+    # head is hours old must not be past the no-reviewer grace the moment it
+    # is marked ready, before the reviewer's first check exists.
+    readied = [_when(e.get("createdAt")) for e in
+               (n.get("readied") or {}).get("nodes", []) if e.get("createdAt")]
+    review_clock = max([head["review_clock"]] + readied)
     methods =[m for m, ok in (("squash", repo_node.get("squashMergeAllowed")),
                                ("merge", repo_node.get("mergeCommitAllowed")),
                                ("rebase", repo_node.get("rebaseMergeAllowed")))
@@ -961,10 +1050,21 @@ def pr_from_node(repo: str, repo_node: dict,
         commit_oids=[c.get("oid") or "" for c in commits],
         checks=[check_bucket(c) for c in rollup],
         threads=threads,
-        head_pushed=head["pushed"], review_clock=head["review_clock"],
+        head_pushed=head["pushed"], review_clock=review_clock,
         reviewed_head=head["reviewed"], reviewer_active=head["active"],
         active_reviewers=list(head.get("reviewers") or []),
         expected_checks=head["expected"],
+        # Rate limited AND still owed: once THAT reviewer's own review covers
+        # the head, a stale "rate limited" title means nothing. Another
+        # reviewer's review of the head does not clear it.
+        # A check is answered by the SAME check passing (exact name), or by
+        # a written review from the bot behind it; a different check that
+        # merely shares a vendor word is not it.
+        limited_reviewers=[c for c in limited_checks(rollup)
+                           if c.lower() not in
+                           {p.lower() for p in head["head_passed"]}
+                           and not any(same_reviewer(c, b)
+                                       for b in head["head_bots"])],
         running_workflows=head["running"], unverifiable=unverifiable,
         merge_commit=(n.get("mergeCommit") or {}).get("oid"),
         methods=methods or ["merge"],
@@ -1267,6 +1367,17 @@ def classify(pr: PR, now: datetime, trusted: set[str],
                            f"line names {', '.join(n[:9] for n in named)}, not "
                            f"this head ({head}): review the commits since")
     since_review = (now - pr.review_clock).total_seconds() / 60
+    if pr.limited_reviewers:
+        # The reviewer was over its allowance when this head arrived. That is
+        # not "this repo has no reviewer" (the grace below) and not a reviewer
+        # that is gone (--accept-missing-review): the review is owed, and it
+        # is available again within the hour. Never READY by waiting alone,
+        # and an advisory reviewer's review of the head does not stand in.
+        names = ", ".join(pr.limited_reviewers)
+        return verdict("WAITING" if since_review < MISSING_CHECK_MIN else "FAILING",
+                       f"{names} was rate limited on this head and has not "
+                       f"reviewed it: {limited_hint(pr.limited_reviewers)} "
+                       "(--accept-missing-review does not cover a rate limit)")
     if not pr.reviewed_head:
         # Bot authors (Dependabot) skip only the wait for a reviewer that has
         # never shown up; one that HAS acted on the PR is owed for them too.
@@ -2489,6 +2600,215 @@ def cmd_threads(ref: str, resolve: list[str] | None = None, **_: object) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------
+# CodeRabbit review limit
+#
+# CodeRabbit grants each developer an hourly allowance of reviews in an
+# account (organization or user), sized from the past seven days of review
+# attempts; opening a PR and every push to an open one are attempts. Over it,
+# CodeRabbit edits its walkthrough comment to "Review limit reached ... Next
+# included review available in N minutes".
+#
+# Two signals, both read from CodeRabbit's own comments on the account's pull
+# requests of the last CR_LOOKBACK_HOURS, in any state:
+#   1. a limit note whose "available in N minutes" has not passed yet;
+#   2. with the allowance the latest note states, the reviews CodeRabbit ran
+#      in the last CR_WINDOW_MIN: once they fill the allowance, the next
+#      attempt is refused although no note says so yet. That is the case a
+#      note cannot show (seen 2026-12-06: the hour's one review had
+#      gone to another PR, and every limited PR had since merged).
+# Signal 2 is an estimate. A review is counted from the reviews CodeRabbit
+# submitted on the PR, and from its one walkthrough comment per PR (edited on
+# every review, so it shows a review that posted no findings, but only the
+# latest one). With no note in the lookback the allowance is unknown and
+# nothing is estimated.
+# --------------------------------------------------------------------------
+
+CODERABBIT_LOGIN = "coderabbitai[bot]"
+_CR_NEXT = re.compile(r"Next included review available in (\d+) minutes?", re.I)
+_CR_ALLOWANCE = re.compile(r"allowance at (\d+) reviews? per hour", re.I)
+# CodeRabbit's one walkthrough comment per PR, edited on every review.
+_CR_WALKTHROUGH = "summarize by coderabbit.ai"
+
+
+@dataclass
+class ReviewLimit:
+    account: str
+    free_at: datetime | None = None   # None: nothing says the account is limited
+    allowance: int | None = None      # per hour, from the latest limit note
+    source: str = ""                  # OWNER/NAME#N that set free_at
+    estimated: bool = False           # free_at from counted reviews, not a note
+    recent: int = 0                   # reviews seen in the last CR_WINDOW_MIN
+
+    def waiting(self, now: datetime) -> bool:
+        return self.free_at is not None and self.free_at > now
+
+
+def _cr_stamp(c: dict) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(
+            str(c.get("updated_at") or c.get("created_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def coderabbit_limit(account: str, notes: list[tuple[str, dict]],
+                     now: datetime | None = None) -> ReviewLimit:
+    """The account's limit, from ``notes``: ``(pr_ref, comment)`` pairs where
+    a comment is GitHub's issue-comment JSON. Pure, for testing. Without
+    ``now`` only limit notes are read (signal 1)."""
+    limit = ReviewLimit(account)
+    newest_note: datetime | None = None
+    window = timedelta(minutes=CR_WINDOW_MIN)
+    oldest = now - timedelta(hours=CR_LOOKBACK_HOURS) if now else None
+    submitted: dict[str, list[datetime]] = {}   # reviews CodeRabbit submitted
+    walkthrough: dict[str, datetime] = {}       # its walkthrough's last edit
+    for ref, c in notes:
+        if (c.get("user") or {}).get("login") != CODERABBIT_LOGIN:
+            continue
+        body = c.get("body") or ""
+        at = _cr_stamp(c)
+        # The PR search is bounded by when a PR was last touched, not by when
+        # each comment on it was written: an old note on a busy PR is stale.
+        if at is None or (oldest and at < oldest):
+            continue
+        if c.get("kind") == "review":
+            submitted.setdefault(ref, []).append(at)
+            continue
+        m = _CR_NEXT.search(body)
+        if not m:
+            if _CR_WALKTHROUGH in body:
+                walkthrough[ref] = max(at, walkthrough.get(ref, at))
+            continue
+        free_at = at + timedelta(minutes=int(m.group(1)))
+        if limit.free_at is None or free_at > limit.free_at:
+            limit.free_at, limit.source = free_at, ref
+        a = _CR_ALLOWANCE.search(body)
+        if a and (newest_note is None or at >= newest_note):
+            newest_note, limit.allowance = at, int(a.group(1))
+    if now is None:
+        return limit
+    # No upper bound: a review stamped after `now` (it finished while the
+    # comments were being read, or the clocks differ) has spent a slot too.
+    reviews: list[tuple[datetime, str]] = []
+    for ref in set(submitted) | set(walkthrough):
+        stamps = [at for at in submitted.get(ref, []) if at > now - window]
+        # A walkthrough edited in the window with no submitted review there is
+        # a review that posted nothing inline: one event.
+        if not stamps and ref in walkthrough and walkthrough[ref] > now - window:
+            stamps = [walkthrough[ref]]
+        reviews += [(at, ref) for at in stamps]
+    recent = sorted(reviews)
+    limit.recent = len(recent)
+    if limit.allowance and len(recent) >= limit.allowance and not limit.waiting(now):
+        # The oldest review still inside the allowance frees the next slot.
+        at, ref = recent[-limit.allowance]
+        limit.free_at, limit.source, limit.estimated = at + window, ref, True
+    return limit
+
+
+def _coderabbit_notes(account: str, repo: str | None) -> list[tuple[str, dict]]:
+    """CodeRabbit's comments on the pull requests of ``repo`` (or of every
+    repository of ``account``) updated in the last CR_LOOKBACK_HOURS, whatever
+    their state: a merged PR's limit note still holds for its hour."""
+    since = (datetime.now(timezone.utc) - timedelta(hours=CR_LOOKBACK_HOURS)
+             ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    scope = ["--repo", repo] if repo else ["--owner", account]
+    # The allowance is per developer: only the signed-in account's own pull
+    # requests spend it, and a limit note on someone else's PR is theirs.
+    scope += ["--author", "@me"]
+    found = json.loads(gh("search", "prs", *scope, "--updated", f">={since}",
+                          "--json", "repository,number",
+                          "--limit", str(CR_MAX_PRS)) or "[]")
+    if len(found) >= CR_MAX_PRS:
+        # More than one page: a limit note or a review past it would be
+        # missed, and "available" would be a guess. Refuse instead.
+        raise ToolError(f"{account}: {CR_MAX_PRS} or more pull requests updated "
+                        f"in the last {CR_LOOKBACK_HOURS} h; cannot see them "
+                        "all, so the review limit is unknown. Treat it as "
+                        "limited and check CodeRabbit's usage page")
+    refs = [(r["repository"]["nameWithOwner"], int(r["number"])) for r in found]
+
+    def read(ref: tuple[str, int]) -> list[tuple[str, dict]]:
+        # A read that fails must not look like "no limit note here": gh
+        # raises, the command exits 1, and the caller does not spend an
+        # attempt on a guess.
+        name, number = ref
+        out = gh("api", "--paginate", f"repos/{name}/issues/{number}/comments",
+                 "--jq", f'.[] | select(.user.login == "{CODERABBIT_LOGIN}")'
+                         ' | {user, body, updated_at, created_at}')
+        got = []
+        for line in out.splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    got.append((f"{name}#{number}", json.loads(line)))
+                except json.JSONDecodeError as exc:
+                    raise ToolError(f"{name}#{number}: unreadable comment "
+                                    f"data from gh ({exc})") from exc
+        # Each review CodeRabbit WROTE is one review event; the single
+        # walkthrough comment shows only the latest. GitHub also files every
+        # reply the bot makes in a review thread as a "review" with an empty
+        # body: those spend no slot and are left out.
+        out = gh("api", "--paginate", f"repos/{name}/pulls/{number}/reviews",
+                 "--jq", f'.[] | select(.user.login == "{CODERABBIT_LOGIN}")'
+                         ' | select((.body // "") | test("[^[:space:]]"))'
+                         ' | {user, kind: "review", created_at: .submitted_at}')
+        for line in out.splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    got.append((f"{name}#{number}", json.loads(line)))
+                except json.JSONDecodeError as exc:
+                    raise ToolError(f"{name}#{number}: unreadable review "
+                                    f"data from gh ({exc})") from exc
+        return got
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return [note for notes in pool.map(read, refs) for note in notes]
+
+
+def cmd_coderabbit(owner: list[str] | None = None, repo: str | None = None,
+                   wait: float = 0.0, **_: object) -> int:
+    """Is a CodeRabbit review available now, per account in scope, for the
+    signed-in developer (the allowance is per developer, per account)?
+
+    The allowance belongs to the account, so even with --repo every
+    repository of that account is read."""
+    accounts = [repo.split("/")[0]] if repo else _owners(owner)
+    if not accounts:
+        raise ToolError("no account to check: pass --owner or --repo, or sign in to gh")
+    deadline = time.monotonic() + max(wait, 0.0) * 60
+    while True:
+        now = datetime.now(timezone.utc)
+        limits = [coderabbit_limit(a, _coderabbit_notes(a, None), now)
+                  for a in accounts]
+        blocked = [lim for lim in limits if lim.waiting(now)]
+        for lim in limits:
+            per = f"{lim.allowance}/hour" if lim.allowance else "allowance unknown"
+            if lim.waiting(now):
+                mins = int((lim.free_at - now).total_seconds() // 60) + 1
+                why = (f"estimated: {lim.recent} review"
+                       f"{'s' if lim.recent != 1 else ''} in the last "
+                       f"{CR_WINDOW_MIN} min, oldest counted on {lim.source}"
+                       if lim.estimated else f"note on {lim.source}")
+                print(f"{lim.account}: CodeRabbit limited ({per}; {why}); "
+                      f"next review ~{lim.free_at.astimezone():%H:%M} local, in ~{mins} min")
+            else:
+                print(f"{lim.account}: CodeRabbit review available ({per}; "
+                      f"{lim.recent} review{'s' if lim.recent != 1 else ''} "
+                      f"seen in the last {CR_WINDOW_MIN} min)")
+        if not blocked:
+            return 0
+        latest = max(lim.free_at for lim in blocked)
+        sleep_for = (latest - now).total_seconds() + 30
+        if time.monotonic() + sleep_for > deadline:
+            return 3
+        print(f"waiting ~{int(sleep_for // 60) + 1} min ...", flush=True)
+        time.sleep(sleep_for)
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -2540,9 +2860,17 @@ def main(argv: list[str] | None = None) -> int:
     th.add_argument("ref")
     th.add_argument("--resolve", nargs="+", metavar="ID")
 
+    cr = sub.add_parser("coderabbit",
+                        help="is a CodeRabbit review available now? run before "
+                             "opening a PR and before each push; never writes")
+    scope(cr)
+    cr.add_argument("--wait", type=float, default=0.0, metavar="MIN",
+                    help="sleep until the limit lifts, at most MIN minutes "
+                         "(default 0: report and exit 3 if limited)")
+
     args = ap.parse_args(argv)
     verbs = {"status": cmd_status, "land": cmd_land, "sweep": cmd_sweep,
-             "threads": cmd_threads}
+             "threads": cmd_threads, "coderabbit": cmd_coderabbit}
     try:
         return verbs[args.verb](**{k: v for k, v in vars(args).items()
                                    if k != "verb"})
