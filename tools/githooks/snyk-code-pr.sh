@@ -121,6 +121,10 @@ tree_differs() {
     echo "git status failed, so the working tree could not be compared with the head"
   elif [ -n "$_st" ]; then
     echo "uncommitted changes to tracked files; commit first"
+  elif git ls-files -t 2>/dev/null | grep -q '^S '; then
+    # skip-worktree: git reports the tree clean while the file is absent from
+    # it (a sparse checkout), so Snyk would not read source the head contains.
+    echo "sparse checkout or skip-worktree files, which Snyk would not read; scan from a full checkout"
   elif ! git ls-files --others --exclude-standard >/dev/null 2>&1; then
     echo "git ls-files failed, so untracked files could not be listed"
   elif git ls-files --others --exclude-standard -z 2>/dev/null | tr '\0' '\n' | has_snyk_code_file; then
@@ -156,8 +160,10 @@ _waited=0
 until mkdir "$LOCK" 2>/dev/null; do
   if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then
     log "taking over a Snyk Code lock older than 30 minutes ($LOCK)"
-    rmdir "$LOCK" 2>/dev/null
-    continue
+    # Retry at once only when the removal worked. A lock that cannot be
+    # removed (not empty, no permission) is waited on like a live one, so
+    # the wait limit below still ends the loop.
+    if rmdir "$LOCK" 2>/dev/null; then continue; fi
   fi
   if [ "$_waited" -ge "$LOCK_WAIT" ]; then
     no_verdict "another Snyk Code run holds $LOCK and did not finish in ${LOCK_WAIT}s; Snyk Code NOT run"

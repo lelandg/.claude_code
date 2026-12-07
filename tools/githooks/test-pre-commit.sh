@@ -3,7 +3,7 @@
 # source gate, and the secret gate. Runs the CANONICAL hook next to this script
 # (not the installed copy) in a throwaway repo. No Snyk quota is spent: most
 # cases use SNYK_HOOK_MODE=off, and the end-to-end cases put a stub `snyk`
-# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T63). Needs git, node, and gitleaks on PATH.
+# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T65). Needs git, node, and gitleaks on PATH.
 #
 #   sh tools/githooks/test-pre-commit.sh
 #
@@ -265,6 +265,9 @@ printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x 
 # Runs the copy in $HK, so the usage counter lands next to it and not in the
 # canonical tree. Each case uses paths no other case has committed.
 cp "$HERE/snyk-code-pr.sh" "$HK/"
+# These cases assert the script's defaults: a switch exported by the caller
+# must not change what they test.
+unset SNYK_CODE_FORCE SNYK_HOOK_CODE_AT_COMMIT SNYK_HOOK_SEVERITY SNYK_HOOK_CODE_CAP SNYK_CODE_LOCK_WAIT SNYK_HOOK_ORG
 PRS="$HK/snyk-code-pr.sh"
 PSTAMP="$(g rev-parse --absolute-git-dir)/snyk-code-pr-stamps"
 prs() { ( PATH="$STUB:$PATH" sh "$PRS" -C "$T" "$@" 2>&1 ); }
@@ -388,6 +391,22 @@ touch -d '2 hours ago' "$PSTAMP.lock"
 ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
 expect "T60 stale lock -> taken over, one Code test" "$rc$ran" 01
 if [ -d "$PSTAMP.lock" ]; then fail "T60a the lock was left behind after the run"; else pass "T60a ... and the lock is released afterwards"; fi
+# A stale lock that cannot be removed (here: not empty) must not spin: it is
+# waited on like a live one, and the wait limit ends the run.
+mkdir "$PSTAMP.lock"; : > "$PSTAMP.lock/x"; touch -d '2 hours ago' "$PSTAMP.lock"
+printf 'export const pr6b = 6
+' > "$T/pr6b.ts"; g add pr6b.ts; g commit -q --no-verify -m pr6b
+: > "$LOG"; out=$( SNYK_CODE_LOCK_WAIT=0 prs ); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T64 stale lock that cannot be removed -> exit 3, no endless retry" "$rc$ran" 30
+rm -rf "$PSTAMP.lock"
+# skip-worktree hides a file from the working tree while git calls it clean.
+g update-index --skip-worktree pr6b.ts
+: > "$LOG"; out=$(prs); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T65 skip-worktree file (sparse checkout) -> refused (exit 3), not spent" "$rc$ran" 30
+saw   "T65a ... and says why" "$out" "sparse checkout"
+g update-index --no-skip-worktree pr6b.ts
 # Snyk's exit 3 is "no supported files": not a clean scan, and never a pass.
 printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 3 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
 printf 'export const pr7 = 7\n' > "$T/pr7.ts"; g add pr7.ts; g commit -q --no-verify -m pr7

@@ -110,8 +110,8 @@ sh ~/.githooks/snyk-code-pr.sh -C <repo> [<base ref>]
   the repository's common git directory, so every worktree shares it, and a
   second run on the same head reuses it, clean or not.
 - The working tree must match the head: Snyk reads files, not commits, so
-  uncommitted changes, untracked source and an uncommitted `.dcignore` or
-  `.snyk` are refused.
+  uncommitted changes, untracked source, an uncommitted `.dcignore` or
+  `.snyk`, and a sparse checkout (skip-worktree files) are refused.
 - One scan at a time per repository (a lock directory beside the verdicts).
 
 | Exit | Meaning |
