@@ -65,8 +65,9 @@ allowance".
   check.
 - Several sessions share one account's allowance. When a slot opens, decide
   which PR takes it and tell the other sessions.
-- What the check reads: CodeRabbit's own comments on the account's pull
-  requests of the last 24 hours, **in any state**. A limit note ("Next
+- What the check reads: CodeRabbit's own comments on the pull requests the
+  signed-in account opened in that account in the last 24 hours, **in any
+  state** (the allowance is per developer). A limit note ("Next
   included review available in N minutes") counts until its time passes,
   also on a PR since merged. With the allowance the latest note states, it
   also counts the reviews run in the last 60 minutes, and reports the

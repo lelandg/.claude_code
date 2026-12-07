@@ -584,8 +584,8 @@ def limited_checks(rollup: list[dict]) -> list[str]:
 
 
 def same_reviewer(check: str, other: str) -> bool:
-    """Is ``other`` (a bot login or a check name) the reviewer behind the
-    check ``check``? Compared on letters and digits only: one whole name is
+    """Is the bot login ``other`` the reviewer behind the check ``check``?
+    (A check is compared with another check by exact name, not here.) Compared on letters and digits only: one whole name is
     the start of the other, or they share the check's first word (the check
     "CodeRabbit Review" and the bot "coderabbitai"). A first word under four
     characters is too short to name a vendor and never matches on its own."""
@@ -944,14 +944,15 @@ def head_facts(n: dict, commits: list[dict],
     # owed one has acted; a rate-limited owed reviewer is not "has not acted".
     # WHICH owed reviewers: one reviewer's review never answers for another
     # that was rate limited on the same head.
-    head_reviewers = [
+    head_bots = [
         _bot_name((r.get("author") or {}).get("login") or "")
-        for r in owed_written if (r.get("commit") or {}).get("oid") in covered] + [
+        for r in owed_written if (r.get("commit") or {}).get("oid") in covered]
+    head_passed = [
         name for name, b in head_checks if is_owed_check(name) and b == "pass"] + [
         name for c in tail if c.get("oid") in covered
         for name, b in buckets(c) if is_owed_check(name) and b == "pass"]
     if commits and commits[-1].get("oid") != (n.get("headRefOid") or ""):
-        head_reviewers = []
+        head_bots, head_passed = [], []
 
     expected: list[str] = []
     if not (mechanical_head and reviewed):
@@ -961,7 +962,8 @@ def head_facts(n: dict, commits: list[dict],
                     expected.append(name)
 
     return {"pushed": pushed, "expected": expected, "reviewed": reviewed,
-            "head_reviewers": list(dict.fromkeys(head_reviewers)),
+            "head_bots": list(dict.fromkeys(head_bots)),
+            "head_passed": list(dict.fromkeys(head_passed)),
             "running": running, "active": active, "reviewers": reviewers,
             "review_clock": _when(commits[i]["committedDate"])
             if mechanical_head else pushed,
@@ -1055,9 +1057,14 @@ def pr_from_node(repo: str, repo_node: dict,
         # Rate limited AND still owed: once THAT reviewer's own review covers
         # the head, a stale "rate limited" title means nothing. Another
         # reviewer's review of the head does not clear it.
+        # A check is answered by the SAME check passing (exact name), or by
+        # a written review from the bot behind it; a different check that
+        # merely shares a vendor word is not it.
         limited_reviewers=[c for c in limited_checks(rollup)
-                           if not any(same_reviewer(c, r)
-                                      for r in head["head_reviewers"])],
+                           if c.lower() not in
+                           {p.lower() for p in head["head_passed"]}
+                           and not any(same_reviewer(c, b)
+                                       for b in head["head_bots"])],
         running_workflows=head["running"], unverifiable=unverifiable,
         merge_commit=(n.get("mergeCommit") or {}).get("oid"),
         methods=methods or ["merge"],
@@ -2708,6 +2715,9 @@ def _coderabbit_notes(account: str, repo: str | None) -> list[tuple[str, dict]]:
     since = (datetime.now(timezone.utc) - timedelta(hours=CR_LOOKBACK_HOURS)
              ).strftime("%Y-%m-%dT%H:%M:%SZ")
     scope = ["--repo", repo] if repo else ["--owner", account]
+    # The allowance is per developer: only the signed-in account's own pull
+    # requests spend it, and a limit note on someone else's PR is theirs.
+    scope += ["--author", "@me"]
     found = json.loads(gh("search", "prs", *scope, "--updated", f">={since}",
                           "--json", "repository,number",
                           "--limit", str(CR_MAX_PRS)) or "[]")
@@ -2761,7 +2771,8 @@ def _coderabbit_notes(account: str, repo: str | None) -> list[tuple[str, dict]]:
 
 def cmd_coderabbit(owner: list[str] | None = None, repo: str | None = None,
                    wait: float = 0.0, **_: object) -> int:
-    """Is a CodeRabbit review available now, per account in scope?
+    """Is a CodeRabbit review available now, per account in scope, for the
+    signed-in developer (the allowance is per developer, per account)?
 
     The allowance belongs to the account, so even with --repo every
     repository of that account is read."""

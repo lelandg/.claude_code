@@ -2091,6 +2091,8 @@ def test_coderabbit_notes_reads_merged_and_closed_prs(monkeypatch):
     # Any state (a merged PR's note still holds for its hour), the whole
     # account, bounded by the lookback.
     assert "--state" not in search and search[search.index("--owner") + 1] == "acme"
+    # Per developer: only the signed-in account's own pull requests.
+    assert search[search.index("--author") + 1] == "@me"
     since = NOW - timedelta(hours=pt.CR_LOOKBACK_HOURS)
     assert search[search.index("--updated") + 1] == f">={since:%Y-%m-%dT%H:%M:%SZ}"
 
@@ -2259,11 +2261,25 @@ def test_another_owed_reviewer_does_not_clear_a_rate_limit_hold():
     assert pt.same_reviewer("CodeRabbit", "coderabbitai")
     # A check name with a suffix is still that vendor's check.
     assert pt.same_reviewer("CodeRabbit Review", "coderabbitai")
-    assert pt.same_reviewer("CodeRabbit Review", "CodeRabbit Review")
     assert not pt.same_reviewer("CodeRabbit Review", "copilot-pull-request-reviewer")
     assert not pt.same_reviewer("AI review", "aider-bot")
     assert not pt.same_reviewer("CodeRabbit", "copilot-pull-request-reviewer")
     assert not pt.same_reviewer("CodeRabbit", "")
+
+
+def test_a_different_check_sharing_a_word_does_not_clear_the_hold():
+    # "CodeRabbit" was rate limited; a different check that only shares the
+    # vendor word passed on the head. Only the same check, or a written
+    # review from that bot, answers the hold.
+    node = _limited_node("Review rate limited", NOW - timedelta(hours=2))
+    other = {"__typename": "CheckRun", "name": "CodeRabbit Config",
+             "status": "COMPLETED", "conclusion": "SUCCESS", "title": "ok"}
+    for where in (node["pullRequest"]["statusCheckRollup"],
+                  node["pullRequest"]["tail"]["nodes"][-1]["commit"]["statusCheckRollup"]):
+        where["contexts"]["nodes"].append(other)
+    pr = _pr(node)
+    assert pr.limited_reviewers == ["CodeRabbit"]
+    assert pt.classify(pr, NOW, ME).state == "FAILING"
 
 
 def test_an_advisory_reviewer_is_never_owed_after_a_rate_limit():
