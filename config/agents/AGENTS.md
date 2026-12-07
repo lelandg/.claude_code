@@ -324,7 +324,7 @@ When the user asks to commit, push, or open a PR (or gives a shipping
 go-ahead), that request authorizes the repo's configured automated reviewer.
 Open the PR as a draft, mark it ready when green, wait for the review
 (2-5 minutes) and inspect its results and any autofix PR; on a repo with none, the council review of the committed diff
-stands in. **Which reviewer that is varies by repo — read the repo's own
+stands in. Review rounds are capped at two (same file). **Which reviewer that is varies by repo — read the repo's own
 `AGENTS.md`**, and never treat a green reviewer check as "no findings": read
 the comments. Procedure: `~/.claude/instructions/pr-review-automation.md`.
 

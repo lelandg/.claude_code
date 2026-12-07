@@ -162,6 +162,38 @@ while another PR of the same account is waiting for its review. If PRs would
 wait more than a few hours, tell the user: the choices (raise the usage cap,
 skip more, slow down) are theirs.
 
+## Review rounds are capped at two
+
+Review has diminishing returns, and each round costs a metered review and
+ten minutes or more. One PR went through seven council rounds in two and a
+half hours; another took five CodeRabbit rounds, where the last three found
+one or two small things each. Two rounds, then stop:
+
+- **Council: one run before the PR opens, and at most one re-run.** Fix the
+  findings and go on. The re-run is for a fix that was itself substantive
+  (new logic, not a reworded line) or for substantive commits that landed
+  later; a commit that only fixes review findings needs none. Never a third
+  run without the owner's say.
+- **CodeRabbit: the review when the PR is marked ready, and the review of
+  the one push that fixes its findings.** That is rounds one and two.
+- **After round two, fix only what is major**: a security hole, lost or
+  corrupted data, a wrong result a user would see, a broken build or test,
+  or two rule files that contradict each other. That fix is one more push.
+  Read its review for major findings only; it does not reopen the loop.
+- **Everything else from round two onwards is answered, not fixed.** Reply
+  in the thread with the reason, open a GitHub issue when the finding is
+  real and worth doing later (link it in the reply), and resolve the thread.
+  A nit, a style preference, or a hypothetical gets a one-line reply and no
+  issue.
+- **Not capped:** a PR that touches auth, billing or a data migration is
+  reviewed until a round comes back clean.
+- **A paused review is still owed.** After several reviewed pushes
+  CodeRabbit pauses itself, and the next head shows a check titled
+  `Review paused`. The lander holds that head like a rate-limited one;
+  comment `@coderabbitai review` once to get its review.
+
+Say in the PR body what was deferred: `Deferred after round two: #<issue>, ...`.
+
 ## Notes
 
 - The council review, and any additional local review, runs before push; it
@@ -204,8 +236,9 @@ plus uncommitted edits, so once the branch is pushed it skips the PR's
 earlier commits.
 
 Sequence: implement → tests green → commit → review council → reconcile/fix →
-commit the fixes and review them again → push → draft PR → checks green →
-mark ready → the repo's automated reviewers → one push of fixes → land.
+commit the fixes (one council re-run at most; "Review rounds are capped at
+two" above) → push → draft PR → checks green → mark ready → the repo's
+automated reviewers → one push of fixes → land.
 
 **Which automated reviewer that is varies by repo, so read the repo's own
 `AGENTS.md` rather than assuming.** A repo's `AGENTS.md` adds reviewers to

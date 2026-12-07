@@ -74,9 +74,10 @@ allowance".
   account limited once they fill it (marked `estimated`). With no limit note
   in 24 hours the allowance is unknown and nothing is estimated: `review
   available` then means "nothing says otherwise".
-- **A head CodeRabbit was rate limited on is owed its review.** `status` and
-  `land` report it WAITING, then `FAILING`, and `--accept-missing-review`
-  does not cover it. When `coderabbit` exits `0`, comment `@coderabbitai
+- **A head CodeRabbit was rate limited on is owed its review**, and so is
+  one whose check says `Review paused` (CodeRabbit pauses itself after
+  several reviewed pushes). `status` and `land` report it WAITING, then
+  `FAILING`, and `--accept-missing-review` does not cover it. When `coderabbit` exits `0`, comment `@coderabbitai
   review` on the PR once. To skip CodeRabbit on purpose, say so when the PR
   opens (the instructions file above, "Which PRs skip CodeRabbit"), never by
   waiving a limit afterwards.
