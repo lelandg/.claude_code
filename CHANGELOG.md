@@ -3,6 +3,12 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.21.2] - 2026-12-06
+
+- Council runner: reviewers are told when the repository's own `.council-review/` folder was left out of the review snapshot.
+
+ðŸ¤– Generated with [Claude Code](https://claude.com/claude-code)
+
 ## [0.21.1] - 2026-12-06
 
 - Council runner: the Codex member (Astra) can now review on native Windows. Review material lives in `tree/.council-review/` inside the snapshot.
