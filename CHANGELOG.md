@@ -3,6 +3,11 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.21.4] - 2026-12-06
+
+- Review rounds are capped at two per pull request; later findings are fixed only when major.
+- The lander holds a head whose CodeRabbit review is paused until it is reviewed.
+
 ## [0.21.3] - 2026-12-06
 
 - `land-pr`: a pull request whose head CodeRabbit was rate limited on no longer lands unreviewed; the lander holds it until the review arrives.
