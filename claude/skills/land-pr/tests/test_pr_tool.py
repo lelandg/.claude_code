@@ -2198,6 +2198,24 @@ def test_a_rate_limited_head_never_lands_as_no_reviewer_here():
     assert pt.classify(old, NOW, ME, accept_missing=True).state == "FAILING"
 
 
+def test_marking_a_draft_ready_restarts_the_wait_for_a_review():
+    # The head was pushed two hours ago while the PR was a draft (the reviewer
+    # skips drafts). Marked ready a minute ago: the reviewer has not posted
+    # its first check yet, and the old push time must not make this READY.
+    pushed = NOW - timedelta(hours=2)
+    node = _node([("a1", "fix: thing", pushed)], rollup=["ci"],
+                 tail=[("a1", pushed, ["ci"])])
+    assert pt.classify(_pr(node), NOW, ME).state == "READY"
+    node["pullRequest"]["readied"] = {"nodes": [
+        {"createdAt": (NOW - timedelta(minutes=1)).isoformat()}]}
+    v = pt.classify(_pr(node), NOW, ME)
+    assert v.state == "WAITING" and "no automated review" in v.reasons[0]
+    # Past the grace with still no reviewer (a PR that skips it on purpose).
+    node["pullRequest"]["readied"] = {"nodes": [
+        {"createdAt": (NOW - timedelta(minutes=pt.REVIEW_GRACE_MIN + 1)).isoformat()}]}
+    assert pt.classify(_pr(node), NOW, ME).state == "READY"
+
+
 def test_a_skipped_review_is_still_no_reviewer_here():
     # Same neutral check, different title: the reviewer declined the PR (a
     # label, a draft, an ignored author). That lands on the grace as before.

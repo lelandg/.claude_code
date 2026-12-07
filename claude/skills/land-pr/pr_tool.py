@@ -452,6 +452,8 @@ query($owner:String!,$name:String!,$number:Int!){
       reviewThreads(first:100){totalCount nodes{id isResolved isOutdated path line
         comments(first:1){nodes{author{login} body url}}}}
       reviews(last:50){totalCount nodes{author{login} commit{oid} body}}
+      readied:timelineItems(last:1,itemTypes:[READY_FOR_REVIEW_EVENT]){
+        nodes{... on ReadyForReviewEvent{createdAt}}}
     }}}
 """
 
@@ -1010,6 +1012,13 @@ def pr_from_node(repo: str, repo_node: dict,
                             "workflow run is known finished")
     commits_current = bool(commits) and \
         commits[-1].get("oid") == (n.get("headRefOid") or "")
+    # A reviewer skips a draft and starts when it is marked ready, so the wait
+    # for a review starts then, not when the head was pushed: a draft whose
+    # head is hours old must not be past the no-reviewer grace the moment it
+    # is marked ready, before the reviewer's first check exists.
+    readied = [_when(e.get("createdAt")) for e in
+               (n.get("readied") or {}).get("nodes", []) if e.get("createdAt")]
+    review_clock = max([head["review_clock"]] + readied)
     methods =[m for m, ok in (("squash", repo_node.get("squashMergeAllowed")),
                                ("merge", repo_node.get("mergeCommitAllowed")),
                                ("rebase", repo_node.get("rebaseMergeAllowed")))
@@ -1039,7 +1048,7 @@ def pr_from_node(repo: str, repo_node: dict,
         commit_oids=[c.get("oid") or "" for c in commits],
         checks=[check_bucket(c) for c in rollup],
         threads=threads,
-        head_pushed=head["pushed"], review_clock=head["review_clock"],
+        head_pushed=head["pushed"], review_clock=review_clock,
         reviewed_head=head["reviewed"], reviewer_active=head["active"],
         active_reviewers=list(head.get("reviewers") or []),
         expected_checks=head["expected"],
