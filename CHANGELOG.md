@@ -3,6 +3,11 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.23.0] - 2026-12-07
+
+- Snyk Code now runs once per branch before the pull request (`tools/githooks/snyk-code-pr.sh`) instead of at commit time, so a worktree-per-feature workflow no longer spends a metered test per worktree per day.
+- `SNYK_HOOK_CODE_AT_COMMIT=1` restores the commit-time test.
+
 ## [0.22.0] - 2026-12-07
 
 - `land-pr`: the CodeRabbit allowance check no longer waits while the account's usage credits pay for a review. Set `coderabbit_credits_since` in `~/.claude/land-pr.json` to turn it on.

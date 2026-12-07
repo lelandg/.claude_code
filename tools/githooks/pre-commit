@@ -26,9 +26,14 @@
 #      not tested. Fails only on findings that have a fix available
 #      (--fail-on=all = upgrade or patch exists): the same test as the
 #      remediation-wins rule in ~/.config/agents/AGENTS.md.
-#   2. Snyk Code, at most once per repo per day (stamp in .git/), and only
-#      when the commit stages a file Snyk Code analyzes. A docs-, config-, or
-#      data-only commit spends no Code test (same rule as AGENTS.md).
+#   2. Snyk Code does NOT run at commit time by default. It runs once per
+#      branch head, before the pull request opens:
+#        sh <this dir>/snyk-code-pr.sh [-C <repo>] [<base ref>]
+#      The daily stamp was per worktree, so every new worktree spent its own
+#      test each day and a month's allowance could run out in its first week.
+#      SNYK_HOOK_CODE_AT_COMMIT=1 brings the old behaviour back for a commit:
+#      at most once per worktree per day (stamp in .git/), and only when the
+#      commit stages a file Snyk Code analyzes.
 #
 # SNYK_HOOK_MODE (default: warn):
 #   warn   run the Snyk tests and report; never block on Snyk findings.
@@ -37,8 +42,9 @@
 #
 # Budget rules (Snyk Free plan, counted per org, per month):
 #   - Open Source: one test per manifest. Runs only for manifests whose deps changed.
-#   - Code: one test per run. Runs at most once per repo per day, and only
-#     when source is staged.
+#   - Code: one test per run, spent by snyk-code-pr.sh once per branch head.
+#     At commit time only with SNYK_HOOK_CODE_AT_COMMIT=1 (then at most once
+#     per worktree per day, and only when source is staged).
 #   - Soft caps stop testing before the plan limit: SNYK_HOOK_OS_CAP (180), SNYK_HOOK_CODE_CAP (90).
 # Every switch below is enabled ONLY by the exact value 1. Anything else --
 # including "false", "no" and "" -- leaves it off, so a value meant to disable
@@ -46,6 +52,7 @@
 # Skip the Snyk tests once:  SNYK_SKIP=1 git commit ...   (gitleaks still runs; say why in the message)
 # Pass a DEGRADED gitleaks scan once: GITLEAKS_DEGRADED_OK=1 git commit ...   (never passes a found secret; say why in the message)
 # Force a Code test now:     SNYK_CODE_FORCE=1 git commit ...   (even with no source staged)
+# Code test at commit time:  SNYK_HOOK_CODE_AT_COMMIT=1 git commit ...   (default: before the PR, snyk-code-pr.sh)
 
 HOOK_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$HOOK_DIR/_lib.sh"
@@ -98,14 +105,9 @@ if ! command -v snyk >/dev/null 2>&1; then
   exit 0
 fi
 
-# Snyk org. Free-plan test budgets are counted per org, so a repo that
-# belongs to a second org should name it and get its own budget:
-#   git config --local hook.snykOrg <org-slug>     (one repo)
-#   SNYK_HOOK_ORG=<org-slug> git commit ...        (one commit)
-# Unset, the Snyk CLI's own default org is used and the counter is shared.
-REMOTE=$(git remote get-url origin 2>/dev/null)
-ORG=${SNYK_HOOK_ORG:-$(git config --get hook.snykOrg 2>/dev/null)}
-if [ -n "$ORG" ]; then ORG_OPT="--org=$ORG"; else ORG=default; ORG_OPT=""; fi
+# Snyk org: SNYK_HOOK_ORG, then `git config hook.snykOrg`, then the Snyk
+# CLI's own default. The rule lives in _lib.sh, shared with snyk-code-pr.sh.
+snyk_org_setup   # sets REMOTE, ORG, ORG_OPT
 OS_CAP=${SNYK_HOOK_OS_CAP:-180}
 CODE_CAP=${SNYK_HOOK_CODE_CAP:-90}
 SEVERITY=${SNYK_HOOK_SEVERITY:-high}
@@ -175,10 +177,10 @@ staged_files() {
 # templates Snyk Code analyzes, not only the ones these repos use. When in
 # doubt, add an extension: a spent test is cheaper than a missed scan.
 # Exit 0: source staged. Exit 1: definitely none. Anything else: unknown.
+# The extension list itself is has_snyk_code_file in _lib.sh, shared with
+# snyk-code-pr.sh so the two cannot drift.
 code_staged() {
-  staged_files \
-    | tr '[:upper:]' '[:lower:]' \
-    | grep -qE '\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|vue|ejs|html|htm|py|java|jsp|jspx|kt|kts|go|rb|erb|php|phtml|cs|cshtml|aspx|vb|c|cc|cpp|cxx|h|hh|hpp|hxx|m|swift|scala|groovy|rs|ex|exs|cls|trigger)$'
+  staged_files | has_snyk_code_file
 }
 
 # ---- 1. Open Source: staged manifests whose dependencies changed ---------
@@ -305,7 +307,7 @@ if [ -n "$MANIFESTS" ]; then
   fi
 fi
 
-# ---- 2. Snyk Code: once per repo per day, only when source is staged -----
+# ---- 2. Snyk Code: opt-in at commit time; the default is snyk-code-pr.sh --
 # The stamp carries the date AND that day's verdict ("<date>" clean, "<date>:fail"
 # with findings). Carrying only the date lost a block: a finding stamped the day,
 # the retry an hour later took the once-a-day skip, and FAIL started at 0 again --
@@ -318,8 +320,16 @@ LAST_RAW=$(cat "$STAMP" 2>/dev/null)
 LAST=${LAST_RAW%%:*}
 LAST_VERDICT=${LAST_RAW#*:}
 FORCE=${SNYK_CODE_FORCE:-0}
+AT_COMMIT=${SNYK_HOOK_CODE_AT_COMMIT:-0}
 code_staged; HAS_CODE=$?   # 0 source staged, 1 none, other: could not tell -> run
-if [ "$FORCE" != 1 ] && [ "$HAS_CODE" = 1 ]; then
+if [ "$FORCE" != 1 ] && [ "$AT_COMMIT" != 1 ] && [ "$LAST" != "$TODAY" ]; then
+  # The default: no metered test at commit time. A verdict stamped TODAY (by a
+  # forced or opted-in scan) still falls through to the branches below, so a
+  # saved failure keeps blocking in block mode.
+  if [ "$HAS_CODE" != 1 ]; then
+    log "source staged; Snyk Code runs once per branch before the PR, not at commit: sh $HOOK_DIR/snyk-code-pr.sh"
+  fi
+elif [ "$FORCE" != 1 ] && [ "$HAS_CODE" = 1 ]; then
   # Nothing Snyk Code analyzes is staged. Do not stamp: a source commit later
   # today must still get its test.
   log "no source files staged; Snyk Code not run"

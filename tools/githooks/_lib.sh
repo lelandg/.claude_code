@@ -54,3 +54,28 @@ usage_inc() { # usage_inc <org> <key>
     printf '%s=%s\n' "$2" "$_n" >> "$_f"
   fi
 }
+
+# Does stdin (one path per line) name a file Snyk Code analyzes?
+# Docs, data, and config (.md, .json, .yml, .toml, lockfiles) are not.
+# Extensions are matched case-insensitively. The hooks are global, so the list
+# covers the languages and server-side templates Snyk Code analyzes, not only
+# the ones these repos use. When in doubt, add an extension: a spent test is
+# cheaper than a missed scan.
+# Exit 0: at least one. Exit 1: definitely none. Anything else: unknown.
+has_snyk_code_file() {
+  tr '[:upper:]' '[:lower:]' \
+    | grep -qE '\.(js|jsx|mjs|cjs|es|es6|ts|tsx|mts|cts|vue|ejs|html|htm|py|java|jsp|jspx|kt|kts|go|rb|erb|php|phtml|cs|cshtml|aspx|vb|c|cc|cpp|cxx|h|hh|hpp|hxx|m|swift|scala|groovy|rs|ex|exs|cls|trigger)$'
+}
+
+# Snyk org. Free-plan test budgets are counted per org, so a repo that
+# belongs to a second org should name it and get its own budget:
+#   git config --local hook.snykOrg <org-slug>     (one repo)
+#   SNYK_HOOK_ORG=<org-slug> git commit ...        (one commit or one run)
+# Unset, the Snyk CLI's own default org is used and the counter is shared.
+# Sets REMOTE, ORG and ORG_OPT for the repository in the current directory.
+# shellcheck disable=SC2034  # read by the scripts that source this file
+snyk_org_setup() {
+  REMOTE=$(git remote get-url origin 2>/dev/null)
+  ORG=${SNYK_HOOK_ORG:-$(git config --get hook.snykOrg 2>/dev/null)}
+  if [ -n "$ORG" ]; then ORG_OPT="--org=$ORG"; else ORG=default; ORG_OPT=""; fi
+}

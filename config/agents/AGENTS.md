@@ -82,7 +82,7 @@ Full text (read it before any dependency, advisory, or scanner work):
   expiring ledger entry.
 - **Scanning tiers:** free scanners (`npm audit`, `pip-audit`, `osv-scanner`,
   `gitleaks`) on every commit and PR; Dependabot always on; `snyk test` before
-  a PR that changes dependencies, `snyk code test` before one that changes app
+  a PR that changes dependencies, Snyk Code (`snyk-code-pr.sh`) before one that changes app
   source; report what ran in the PR body. The pre-commit `gitleaks` hook
   **fails closed**; `--no-verify` is a smell. A metered-scanner hook warn is
   an obligation, not a grace period.
