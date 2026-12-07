@@ -3,6 +3,14 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.21.3] - 2026-12-06
+
+- `land-pr`: a pull request whose head CodeRabbit was rate limited on no longer lands unreviewed; the lander holds it until the review arrives.
+- `land-pr coderabbit`: sees review limits set on merged and closed pull requests, estimates when the hourly allowance is spent, and reports an error instead of "available" when it cannot read the data.
+- Rules: open every pull request as a draft and mark it ready once checks are green.
+
+AI-Model: claude-fable-5-2
+
 ## [0.21.2] - 2026-12-06
 
 - Council runner: reviewers are told when the repository's own `.council-review/` folder was left out of the review snapshot.
