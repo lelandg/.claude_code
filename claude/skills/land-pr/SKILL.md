@@ -59,13 +59,15 @@ allowance".
   and the PR that set the limit.
 - **No wait while usage credits pay.** When the owner has raised the usage
   spending cap, the config key `coderabbit_credits_since` in
-  `~/.claude/land-pr.json` holds the time (ISO 8601, for example
-  `"2026-12-07T12:34:00Z"`). From then on the check exits `0` over the
-  allowance too and prints `BILLED per reviewed file`: go ahead, the review
-  runs now and is charged to the cap. The first review CodeRabbit refuses
-  after that time (its limit note) ends this by itself, and the check waits
-  again until the owner raises the cap and updates the key. Only the owner
-  sets or changes that key.
+  `~/.claude/land-pr.json` maps that account to the time (ISO 8601 with a
+  zone): `{"coderabbit_credits_since": {"my-org": "2026-12-07T12:34:00Z"}}`.
+  From then on the check exits `0` over that account's allowance too and
+  prints `BILLED per reviewed file`: go ahead, the review runs now and is
+  charged to the cap. The first review CodeRabbit refuses after that time
+  (its limit note) ends this by itself: the check records it in
+  `~/.claude/land-pr-state.json` and waits again until the owner raises the
+  cap and puts a newer time in the key. Only the owner sets or changes that
+  key; never edit the state file to turn credits back on.
 - Aim for three attempts a PR: marking it ready, one push with every fix,
   and the lander's own version-bump push. The bump needs no check: if it is
   rate limited it costs nothing, and the review of the commit before it

@@ -109,14 +109,16 @@ billed per reviewed file while the account's monthly usage cap has room. The
 cap is the account owner's to set; never raise it.
 
 **While usage credits remain, do not wait** (2026-12-07). When the owner
-raises the cap they record the time in `~/.claude/land-pr.json` as
-`coderabbit_credits_since`; only the owner sets or changes that key. From
+raises the cap they record the time in `~/.claude/land-pr.json` under
+`coderabbit_credits_since`, per account; only the owner sets or changes that key. From
 that time the allowance check exits `0` over the allowance too and prints
 `BILLED per reviewed file`: make the attempt, the review runs at once and is
 charged to the cap. CodeRabbit states the money left nowhere an agent can
 read, so the check goes by refusals: the first limit note newer than that
 time means the cap is spent, and the check goes back to exit `3` and the
-waits below until the owner raises the cap again. A billed review is still
+waits below until the owner raises the cap again and records a newer time
+(the check remembers the refusal in `~/.claude/land-pr-state.json`; never
+edit that file to turn credits back on). A billed review is still
 an attempt: the budget of three a PR, the two-round cap and the skip list
 all hold, and they are what keeps the cap from running out.
 

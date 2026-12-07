@@ -54,8 +54,8 @@ from pathlib import Path
 #   and last the account `gh` is signed in as.
 # The config file is JSON, ~/.claude/land-pr.json (PR_TOOL_CONFIG overrides):
 #   {"owners": ["me", "my-org"], "code_roots": ["~/code"]}
-# `coderabbit_credits_since` (an ISO 8601 time) is explained at "CodeRabbit
-# review limit" below.
+# `coderabbit_credits_since` (account -> ISO 8601 time) is explained at
+# "CodeRabbit review limit" below.
 CONFIG_PATH = "~/.claude/land-pr.json"
 
 # Accounts whose open PRs `status` and `sweep` look at, and whose repositories
@@ -2628,10 +2628,20 @@ def cmd_threads(ref: str, resolve: list[str] | None = None, **_: object) -> int:
 # bills it per reviewed file. It posts a limit note only for a review it
 # refused, and the note then names the cap ("reached its usage spending
 # cap"). Nothing public states the money left, so the owner states it: the
-# config key `coderabbit_credits_since` holds the time the cap was last
-# raised (ISO 8601). From then until a limit note newer than it appears, an
-# attempt over the allowance is billed, not refused, and there is nothing to
-# wait for. The first refusal after that time ends it by itself.
+# config key `coderabbit_credits_since` maps an account to the time its cap
+# was last raised (ISO 8601 with a zone):
+#   {"coderabbit_credits_since": {"my-org": "2026-12-07T12:34:00Z"}}
+# From then until a limit note newer than it appears, an attempt over the
+# allowance is billed, not refused, and there is nothing to wait for. The
+# first refusal after that time ends it by itself, and stays ended: the
+# refusal is written to the state file (CR_STATE_PATH), because CodeRabbit
+# overwrites its note at the PR's next review and the note leaves the
+# lookback after a day. Only a newer time in the config turns credits on
+# again.
+# Known gap: notes are read on the signed-in developer's own pull requests
+# (the allowance is per developer), while the cap belongs to the account. A
+# cap spent by someone else's review is seen only at this developer's first
+# refused attempt, which CodeRabbit does not count or bill.
 # Signal 2 is an estimate. A review is counted from the reviews CodeRabbit
 # submitted on the PR, and from its one walkthrough comment per PR (edited on
 # every review, so it shows a review that posted no findings, but only the
@@ -2655,6 +2665,8 @@ class ReviewLimit:
     estimated: bool = False           # free_at from counted reviews, not a note
     recent: int = 0                   # reviews seen in the last CR_WINDOW_MIN
     credits: bool = False             # usage credits pay for a review over it
+    credits_since: datetime | None = None  # the cap raise the config states
+    last_refusal: datetime | None = None   # newest limit note in the lookback
 
     def over(self, now: datetime) -> bool:
         """The included allowance is used up for now."""
@@ -2675,29 +2687,98 @@ def _cr_stamp(c: dict) -> datetime | None:
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
-def coderabbit_credits_since() -> datetime | None:
-    """When the owner last raised the usage spending cap, from the config key
-    `coderabbit_credits_since`; None when unset. Malformed is an error: a
+# Where `coderabbit` remembers, per account, the last review CodeRabbit
+# refused after the cap raise the config states (PR_TOOL_STATE overrides).
+CR_STATE_PATH = "~/.claude/land-pr-state.json"
+
+
+def coderabbit_credits_since(account: str,
+                             now: datetime | None = None) -> datetime | None:
+    """When the owner last raised ``account``'s usage spending cap, from the
+    config key `coderabbit_credits_since` (account -> ISO 8601 time with a
+    zone); None when the account is not listed. Malformed is an error: a
     typo must not quietly start or stop spending."""
-    value = config().get("coderabbit_credits_since")
-    if value in (None, ""):
+    table = config().get("coderabbit_credits_since")
+    if table is None:
+        return None
+    bad = ToolError("coderabbit_credits_since in the land-pr config must map "
+                    "an account to an ISO 8601 time with a zone, like "
+                    '{"my-org": "2026-12-07T12:34:00Z"}')
+    if not isinstance(table, dict):
+        raise bad
+    value = next((v for k, v in table.items()
+                  if str(k).lower() == account.lower()), None)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise bad
+    try:
+        at = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise bad from exc
+    if at.tzinfo is None:
+        raise bad
+    now = now or datetime.now(timezone.utc)
+    if at > now + timedelta(minutes=5):
+        raise ToolError(f"coderabbit_credits_since for {account} is in the "
+                        f"future ({value}): it is the time the cap WAS raised")
+    return at
+
+
+def _cr_state_path() -> Path:
+    return Path(os.environ.get("PR_TOOL_STATE") or CR_STATE_PATH).expanduser()
+
+
+def _cr_state() -> dict:
+    path = _cr_state_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        # Unreadable is not "no refusal remembered": that would bill.
+        raise ToolError(f"cannot read {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ToolError(f"{path} must hold a JSON object")
+    return data
+
+
+def coderabbit_refused_at(account: str) -> datetime | None:
+    """The remembered time CodeRabbit last refused ``account`` a review."""
+    value = (_cr_state().get("coderabbit_refused") or {}).get(account.lower())
+    if value is None:
         return None
     try:
         at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError as exc:
-        raise ToolError("coderabbit_credits_since in the land-pr config must "
-                        f"be an ISO 8601 time, not {value!r}") from exc
+        raise ToolError(f"{_cr_state_path()}: unreadable time {value!r}") from exc
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def coderabbit_remember_refusal(account: str, at: datetime) -> None:
+    data = _cr_state()
+    data.setdefault("coderabbit_refused", {})[account.lower()] = at.isoformat()
+    path = _cr_state_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        # Not remembered means credits could come back on by themselves.
+        raise ToolError(f"cannot write {path}: {exc}") from exc
 
 
 def coderabbit_limit(account: str, notes: list[tuple[str, dict]],
                      now: datetime | None = None,
-                     credits_since: datetime | None = None) -> ReviewLimit:
+                     credits_since: datetime | None = None,
+                     refused_at: datetime | None = None) -> ReviewLimit:
     """The account's limit, from ``notes``: ``(pr_ref, comment)`` pairs where
     a comment is GitHub's issue-comment JSON. Pure, for testing. Without
     ``now`` only limit notes are read (signal 1). ``credits_since``: usage
     credits have paid for reviews over the allowance since then, unless a
-    limit note newer than it shows a review that was refused anyway."""
+    limit note newer than it shows a review that was refused anyway, or
+    ``refused_at`` (such a refusal, remembered from an earlier run) does."""
     limit = ReviewLimit(account)
     newest_note: datetime | None = None
     last_refusal: datetime | None = None
@@ -2732,8 +2813,10 @@ def coderabbit_limit(account: str, notes: list[tuple[str, dict]],
     # A note is a review CodeRabbit refused. One at or after `credits_since`
     # means the cap is spent again (or the review was too large for what is
     # left of it), so the credits are over until the owner raises it.
-    limit.credits = credits_since is not None and (
-        last_refusal is None or last_refusal < credits_since)
+    limit.last_refusal, limit.credits_since = last_refusal, credits_since
+    refusals = [at for at in (last_refusal, refused_at) if at is not None]
+    limit.credits = credits_since is not None and all(
+        at < credits_since for at in refusals)
     if now is None:
         return limit
     # No upper bound: a review stamped after `now` (it finished while the
@@ -2831,9 +2914,16 @@ def cmd_coderabbit(owner: list[str] | None = None, repo: str | None = None,
     deadline = time.monotonic() + max(wait, 0.0) * 60
     while True:
         now = datetime.now(timezone.utc)
-        since = coderabbit_credits_since()
-        limits = [coderabbit_limit(a, _coderabbit_notes(a, None), now, since)
-                  for a in accounts]
+        limits = []
+        for a in accounts:
+            since = coderabbit_credits_since(a, now)
+            known = coderabbit_refused_at(a) if since else None
+            lim = coderabbit_limit(a, _coderabbit_notes(a, None), now, since, known)
+            if (since and lim.last_refusal and lim.last_refusal >= since
+                    and (known is None or lim.last_refusal > known)):
+                # Keep it: the note is overwritten by the PR's next review.
+                coderabbit_remember_refusal(a, lim.last_refusal)
+            limits.append(lim)
         blocked = [lim for lim in limits if lim.waiting(now)]
         for lim in limits:
             per = f"{lim.allowance}/hour" if lim.allowance else "allowance unknown"
@@ -2849,7 +2939,7 @@ def cmd_coderabbit(owner: list[str] | None = None, repo: str | None = None,
                     print(f"{lim.account}: CodeRabbit review available on usage "
                           f"credits, BILLED per reviewed file ({per}; {why}); "
                           f"{nxt}; no refusal since the cap was raised "
-                          f"{since.astimezone():%Y-%m-%d %H:%M} local")
+                          f"{lim.credits_since.astimezone():%Y-%m-%d %H:%M} local")
                 else:
                     print(f"{lim.account}: CodeRabbit limited ({per}; {why}); {nxt}")
             else:
@@ -2919,7 +3009,8 @@ def main(argv: list[str] | None = None) -> int:
 
     cr = sub.add_parser("coderabbit",
                         help="is a CodeRabbit review available now? run before "
-                             "opening a PR and before each push; never writes")
+                             "opening a PR and before each push; never writes "
+                             "to GitHub")
     scope(cr)
     cr.add_argument("--wait", type=float, default=0.0, metavar="MIN",
                     help="sleep until the limit lifts, at most MIN minutes "

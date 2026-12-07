@@ -2364,33 +2364,80 @@ def test_coderabbit_credits_cover_the_estimate_too():
     assert lim.credits and lim.estimated and lim.over(NOW) and not lim.waiting(NOW)
 
 
-def test_cmd_coderabbit_exits_0_and_says_billed_on_credits(monkeypatch, capsys):
+def test_coderabbit_credits_stay_off_after_a_remembered_refusal():
+    # CodeRabbit overwrites its limit note at the PR's next review, and the
+    # note leaves the lookback after a day. The refusal a run remembered
+    # keeps credits off with no note left to read.
+    raised = NOW - timedelta(hours=30)
+    remembered = NOW - timedelta(hours=26)
+    spent = _cr_walkthrough(NOW - timedelta(minutes=20))
+    lim = pt.coderabbit_limit("acme", [("acme/a#2", spent)], NOW, raised, remembered)
+    assert not lim.credits
+    # A cap raised after that refusal turns them on again.
+    lim = pt.coderabbit_limit("acme", [("acme/a#2", spent)], NOW,
+                              NOW - timedelta(hours=1), remembered)
+    assert lim.credits
+
+
+def _credits_env(monkeypatch, tmp_path, table):
     monkeypatch.setattr(pt, "datetime", _FrozenClock)
+    monkeypatch.setattr(pt, "config", lambda: {"coderabbit_credits_since": table})
+    monkeypatch.setenv("PR_TOOL_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(pt.time, "sleep", lambda s: pytest.fail("must not sleep"))
+
+
+def test_cmd_coderabbit_exits_0_and_says_billed_on_credits(monkeypatch, capsys, tmp_path):
+    raised = (NOW - timedelta(minutes=5)).isoformat()
+    _credits_env(monkeypatch, tmp_path, {"Acme": raised})
     monkeypatch.setattr(pt, "_coderabbit_notes", lambda a, r: [
         ("acme/a#1", _cr_cap_note(30, NOW - timedelta(minutes=10)))])
-    monkeypatch.setattr(pt.time, "sleep", lambda s: pytest.fail("must not sleep"))
-    monkeypatch.setattr(pt, "coderabbit_credits_since",
-                        lambda: NOW - timedelta(minutes=5))
     assert pt.cmd_coderabbit(repo="acme/a", wait=60) == 0
     out = capsys.readouterr().out
     assert "BILLED" in out and "next included review" in out
-    monkeypatch.setattr(pt, "coderabbit_credits_since", lambda: None)
+    assert not (tmp_path / "state.json").exists()     # nothing refused since
+    # Another account's raise pays for nothing here.
+    monkeypatch.setattr(pt, "config", lambda: {"coderabbit_credits_since":
+                                               {"other-org": raised}})
     assert pt.cmd_coderabbit(repo="acme/a") == 3
     assert "limited" in capsys.readouterr().out
+
+
+def test_cmd_coderabbit_remembers_a_refusal_after_the_raise(monkeypatch, capsys, tmp_path):
+    _credits_env(monkeypatch, tmp_path,
+                 {"acme": (NOW - timedelta(hours=3)).isoformat()})
+    refused = _cr_cap_note(5, NOW - timedelta(hours=2))
+    spent = _cr_walkthrough(NOW - timedelta(minutes=20))
+    notes = {"v": [("acme/a#1", refused), ("acme/a#2", spent)]}
+    monkeypatch.setattr(pt, "_coderabbit_notes", lambda a, r: notes["v"])
+    assert pt.cmd_coderabbit(repo="acme/a") == 3
+    assert pt.coderabbit_refused_at("acme") == NOW - timedelta(hours=2)
+    # The note is gone (overwritten by that PR's next review): still limited.
+    notes["v"] = [("acme/a#1", _cr_note(5, NOW - timedelta(hours=23), allowance=1)),
+                  ("acme/a#2", spent)]
+    capsys.readouterr()
+    assert pt.cmd_coderabbit(repo="acme/a") == 3
+    assert "BILLED" not in capsys.readouterr().out
+    # An unreadable state file is an error, never "nothing remembered".
+    (tmp_path / "state.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(pt.ToolError):
+        pt.cmd_coderabbit(repo="acme/a")
 
 
 def test_coderabbit_credits_since_reads_the_config(monkeypatch):
     cfg = {}
     monkeypatch.setattr(pt, "config", lambda: cfg)
-    assert pt.coderabbit_credits_since() is None
-    cfg["coderabbit_credits_since"] = "2026-12-07T12:34:00Z"
-    assert pt.coderabbit_credits_since() == datetime(2026, 12, 7, 12, 34,
-                                                     tzinfo=timezone.utc)
-    cfg["coderabbit_credits_since"] = "2026-12-07 06:34"      # no zone: UTC
-    assert pt.coderabbit_credits_since().tzinfo is not None
-    cfg["coderabbit_credits_since"] = "yesterday"
-    with pytest.raises(pt.ToolError):
-        pt.coderabbit_credits_since()
+    assert pt.coderabbit_credits_since("acme", NOW) is None
+    cfg["coderabbit_credits_since"] = {"Acme": "2026-11-11T12:34:00Z"}
+    at = pt.coderabbit_credits_since("acme", NOW + timedelta(days=60))
+    assert at == datetime(2026, 11, 11, 12, 34, tzinfo=timezone.utc)
+    assert pt.coderabbit_credits_since("other", NOW) is None
+    for bad in ("2026-11-11T12:34:00Z",                 # not per account
+                {"acme": "2026-11-11 06:34"},           # no zone
+                {"acme": 20261111}, {"acme": "yesterday"},
+                {"acme": (NOW + timedelta(days=2)).isoformat()}):   # future
+        cfg["coderabbit_credits_since"] = bad
+        with pytest.raises(pt.ToolError):
+            pt.coderabbit_credits_since("acme", NOW)
 
 
 def test_cmd_coderabbit_wait_sleeps_until_free(monkeypatch):
