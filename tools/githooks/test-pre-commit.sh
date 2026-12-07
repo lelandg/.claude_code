@@ -3,7 +3,7 @@
 # source gate, and the secret gate. Runs the CANONICAL hook next to this script
 # (not the installed copy) in a throwaway repo. No Snyk quota is spent: most
 # cases use SNYK_HOOK_MODE=off, and the end-to-end cases put a stub `snyk`
-# first on PATH. Needs git, node, and gitleaks on PATH.
+# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T63). Needs git, node, and gitleaks on PATH.
 #
 #   sh tools/githooks/test-pre-commit.sh
 #
@@ -60,7 +60,7 @@ g() {
 # Run deps_changed from the hook against the temp repo; echoes its exit code.
 deps() { ( cd "$T" && . "$F" && deps_changed "$1" >/dev/null 2>&1; echo $? ); }
 # Run code_staged from the hook against the temp repo; echoes its exit code.
-code() { ( cd "$T" && . "$F" && code_staged >/dev/null 2>&1; echo $? ); }
+code() { ( cd "$T" && . "$HERE/_lib.sh" && . "$F" && code_staged >/dev/null 2>&1; echo $? ); }
 # Does staged_files list this exact path, unquoted? Echoes grep's exit code.
 lists() { ( cd "$T" && . "$F" && staged_files | grep -qxF "$1"; echo $? ); }
 expect() { # expect <label> <got> <want>
@@ -224,9 +224,20 @@ ran=$(grep -c '^code test' "$LOG" 2>/dev/null); [ -f "$STAMPF" ] && st=1 || st=0
 expect "T19 docs-only commit -> no Code run, no stamp" "$ran$st" 00; reset_tree
 : > "$LOG"   # count only this case's calls
 printf 'export const z = 3\n' > "$T/z.ts"; g add z.ts
-PATH="$STUB:$PATH" SNYK_HOOK_MODE=warn g hook run pre-commit >/dev/null 2>&1
+# The default: no metered Code test at commit time. The daily stamp was per
+# worktree, so every new worktree spent a test a day.
+out=$( PATH="$STUB:$PATH" SNYK_HOOK_MODE=warn g hook run pre-commit 2>&1 )
 ran=$(grep -c '^code test' "$LOG" 2>/dev/null); [ -f "$STAMPF" ] && st=1 || st=0
-expect "T20 then a source commit -> Code runs once, stamp written" "$ran$st" 11; reset_tree
+expect "T20d a source commit, default -> no Code run at commit, no stamp" "$ran$st" 00
+saw   "T20e ... and it points at the pre-PR script" "$out" "snyk-code-pr.sh"
+: > "$LOG"
+PATH="$STUB:$PATH" SNYK_HOOK_CODE_AT_COMMIT=1 SNYK_HOOK_MODE=warn g hook run pre-commit >/dev/null 2>&1
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null); [ -f "$STAMPF" ] && st=1 || st=0
+expect "T20 opted in at commit time -> Code runs once, stamp written" "$ran$st" 11
+: > "$LOG"
+PATH="$STUB:$PATH" SNYK_HOOK_CODE_AT_COMMIT=1 SNYK_HOOK_MODE=warn g hook run pre-commit >/dev/null 2>&1
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T20f opted in again the same day -> not re-spent" "$ran" 0; reset_tree
 
 # A Code finding has to survive the once-a-day skip. Carrying only the date lost
 # the block: the finding stamped the day, the retry an hour later took the skip,
@@ -236,9 +247,9 @@ printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$*" in "code test"*) exit 1 ;; esac\
 chmod +x "$STUB/snyk"
 rm -f "$STAMPF"; : > "$LOG"
 printf 'export const a = 1\n' > "$T/a.ts"; g add a.ts
-PATH="$STUB:$PATH" SNYK_HOOK_MODE=block g hook run pre-commit >/dev/null 2>&1
+PATH="$STUB:$PATH" SNYK_HOOK_CODE_AT_COMMIT=1 SNYK_HOOK_MODE=block g hook run pre-commit >/dev/null 2>&1
 first=$?
-expect "T27 Code finding -> blocked in block mode" "$first" 1
+expect "T27 Code finding, opted in -> blocked in block mode" "$first" 1
 expect "T27a ... and the stamp records the verdict, not just the date" \
   "$(grep -c ':fail' "$STAMPF" 2>/dev/null)" 1
 : > "$LOG"
@@ -247,6 +258,170 @@ second=$?
 reran=$(grep -c '^code test' "$LOG" 2>/dev/null)
 expect "T27b same-day retry -> still blocked, and no metered re-scan" "$second$reran" 10
 reset_tree
+rm -f "$STAMPF"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+
+# --- snyk-code-pr.sh: one Code test per branch head, before the PR ---------
+# Runs the copy in $HK, so the usage counter lands next to it and not in the
+# canonical tree. Each case uses paths no other case has committed.
+cp "$HERE/snyk-code-pr.sh" "$HK/"
+PRS="$HK/snyk-code-pr.sh"
+PSTAMP="$(g rev-parse --absolute-git-dir)/snyk-code-pr-stamps"
+prs() { ( PATH="$STUB:$PATH" sh "$PRS" -C "$T" "$@" 2>&1 ); }
+BASE=$(g rev-parse HEAD)
+printf '# pr docs\n' > "$T/PRDOCS.md"; g add PRDOCS.md; g commit -q --no-verify -m prdocs
+: > "$LOG"; out=$(prs "$BASE"); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T40 docs-only branch -> not needed, no test spent" "$rc$ran" 00
+saw   "T40a ... and says why" "$out" "nothing Snyk Code analyzes"
+printf 'export const pr1 = 1\n' > "$T/pr1.ts"; g add pr1.ts; g commit -q --no-verify -m pr1
+: > "$LOG"; out=$(prs "$BASE"); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T41 branch with source -> one Code test, clean" "$rc$ran" 01
+: > "$LOG"; out=$(prs "$BASE"); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T42 same head again -> clean verdict reused, not re-spent" "$rc$ran" 00
+saw   "T42a ... and says the head was already scanned" "$out" "already scanned"
+# A verdict already saved for the head is about the COMMIT, so a dirty tree
+# does not disturb it; a head with no verdict cannot be scanned from one.
+printf 'export const dirty = 1\n' >> "$T/pr1.ts"
+: > "$LOG"; out=$(prs "$BASE"); rc=$?
+expect "T43p dirty tree, head already has a clean verdict -> the verdict is reused" "$rc" 0
+reset_tree
+printf 'export const pr1b = 1\n' > "$T/pr1b.ts"; g add pr1b.ts; g commit -q --no-verify -m pr1b
+printf 'export const dirty = 1\n' >> "$T/pr1b.ts"
+: > "$LOG"; out=$(prs "$BASE"); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T43 new head, uncommitted change to a tracked file -> refused (exit 3), not spent" "$rc$ran" 30
+saw   "T43a ... and says to commit first" "$out" "commit"
+reset_tree
+printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 1 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+printf 'export const pr2 = 2\n' > "$T/pr2.ts"; g add pr2.ts; g commit -q --no-verify -m pr2
+: > "$LOG"; out=$(prs "$BASE"); rc=$?
+expect "T44 new head, Snyk Code finding -> exit 1" "$rc" 1
+: > "$LOG"; out=$(prs "$BASE"); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T45 same head again -> the finding stands, not re-spent" "$rc$ran" 10
+printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 2 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+: > "$LOG"; out=$( SNYK_CODE_FORCE=1 prs "$BASE" ); rc=$?
+expect "T46 forced re-scan that errors -> exit 3 (no verdict)" "$rc" 3
+: > "$LOG"; out=$(prs "$BASE"); rc=$?
+expect "T46a ... and the saved finding still stands afterwards" "$rc" 1
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+printf 'export const pr3 = 3\n' > "$T/pr3.ts"; g add pr3.ts; g commit -q --no-verify -m pr3
+: > "$LOG"; out=$( SNYK_HOOK_CODE_CAP=0 prs "$BASE" ); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T47 monthly cap reached -> exit 3, not run" "$rc$ran" 30
+saw   "T47a ... and says the scan did NOT run" "$out" "NOT run"
+: > "$LOG"; out=$(prs no-such-ref); rc=$?
+expect "T48 unknown base ref -> exit 3, never a silent pass" "$rc" 3
+: > "$LOG"; out=$( PATH="$STUB:$PATH" sh "$PRS" -C "$T/nope" 2>&1 ); rc=$?
+expect "T49 a path that cannot be entered -> exit 3" "$rc" 3
+NOREPO=$(mktemp -d)
+: > "$LOG"; out=$( PATH="$STUB:$PATH" sh "$PRS" -C "$NOREPO" 2>&1 ); rc=$?
+saw   "T49a a directory that is not a repository -> says so" "$out" "not a git repository"
+expect "T49b ... and exits 3" "$rc" 3
+rm -rf "$NOREPO"
+# The documented call passes no base: it falls back to origin/main.
+g update-ref refs/remotes/origin/main "$BASE"
+: > "$LOG"; out=$(prs); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T50 no base given -> origin/main is the base, one Code test" "$rc$ran" 01
+# The verdict lives in the COMMON git dir: a sibling worktree on the same head
+# reuses it.
+WT2=$(mktemp -d); rmdir "$WT2"; g worktree add -q --detach "$WT2" HEAD
+: > "$LOG"; out=$( PATH="$STUB:$PATH" sh "$PRS" -C "$WT2" 2>&1 ); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T51 sibling worktree, same head -> verdict shared, not re-spent" "$rc$ran" 00
+g worktree remove --force "$WT2"
+# A pass at a laxer threshold is not a pass at the default one.
+: > "$LOG"; out=$( SNYK_HOOK_SEVERITY=critical prs ); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T52 same head, another severity threshold -> scanned again" "$rc$ran" 01
+# An untracked source file would be scanned too, and is not in the head.
+printf 'export const pr4 = 4\n' > "$T/pr4.ts"; g add pr4.ts; g commit -q --no-verify -m pr4
+printf 'export const loose = 1\n' > "$T/loose.ts"
+: > "$LOG"; out=$(prs); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T53 untracked source file -> refused (exit 3), not spent" "$rc$ran" 30
+rm -f "$T/loose.ts"
+# A path git would C-quote must still count as source.
+printf 'export const q = 1\n' > "$T/pr café.ts"; g add -A; g commit -q --no-verify -m quoted
+QBASE=$(g rev-parse HEAD~1)
+: > "$LOG"; out=$(prs "$QBASE"); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T54 only a non-ASCII source path changed -> still scanned" "$rc$ran" 01
+# .es6 is JavaScript to Snyk Code.
+printf 'export const e = 1\n' > "$T/pr5.es6"; g add pr5.es6; g commit -q --no-verify -m es6
+EBASE=$(g rev-parse HEAD~1)
+: > "$LOG"; out=$(prs "$EBASE"); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T56 only an .es6 file changed -> still scanned" "$rc$ran" 01
+# A symlink replaced by a real source file is status T, not M.
+ln -s pr1.ts "$T/link.ts"; g add link.ts; g commit -q --no-verify -m link
+rm "$T/link.ts"; printf 'export const real = 1\n' > "$T/link.ts"; g add link.ts; g commit -q --no-verify -m typechange
+TBASE=$(g rev-parse HEAD~1)
+: > "$LOG"; out=$(prs "$TBASE"); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T57 only a type change (symlink -> source file) -> still scanned" "$rc$ran" 01
+# An uncommitted .dcignore changes what Snyk scans without changing the head.
+printf 'export const pr6 = 6\n' > "$T/pr6.ts"; g add pr6.ts; g commit -q --no-verify -m pr6
+printf 'pr6.ts\n' > "$T/.dcignore"
+: > "$LOG"; out=$(prs); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T58 untracked .dcignore -> refused (exit 3), not spent" "$rc$ran" 30
+saw   "T58a ... and names the file" "$out" ".dcignore"
+mkdir -p "$T/.git/info"; printf '.dcignore\n' >> "$T/.git/info/exclude"
+: > "$LOG"; out=$(prs); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T58b git-ignored .dcignore -> refused as well" "$rc$ran" 30
+rm -f "$T/.dcignore"
+# Another run holds the lock: wait, then give up without spending.
+mkdir "$PSTAMP.lock"
+: > "$LOG"; out=$( SNYK_CODE_LOCK_WAIT=0 prs ); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T59 another run holds the lock -> exit 3, not spent" "$rc$ran" 30
+if [ -d "$PSTAMP.lock" ]; then pass "T59a ... and the other run's lock is left alone"; else fail "T59a the other run's lock was removed"; fi
+# A lock a killed run left behind is taken over.
+touch -d '2 hours ago' "$PSTAMP.lock"
+: > "$LOG"; out=$( SNYK_CODE_LOCK_WAIT=0 prs ); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T60 stale lock -> taken over, one Code test" "$rc$ran" 01
+if [ -d "$PSTAMP.lock" ]; then fail "T60a the lock was left behind after the run"; else pass "T60a ... and the lock is released afterwards"; fi
+# Snyk's exit 3 is "no supported files": not a clean scan, and never a pass.
+printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 3 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+printf 'export const pr7 = 7\n' > "$T/pr7.ts"; g add pr7.ts; g commit -q --no-verify -m pr7
+: > "$LOG"; out=$(prs); rc=$?
+expect "T61 Snyk reports no supported files -> exit 0" "$rc" 0
+if grep -q "^$(g rev-parse HEAD) high none$" "$PSTAMP"; then pass "T61a ... recorded as none, not pass"; else fail "T61a no-supported-files was not recorded as none"; fi
+: > "$LOG"; out=$(prs); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T61b same head again -> not re-spent" "$rc$ran" 00
+printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 1 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+printf 'export const pr8 = 8\n' > "$T/pr8.ts"; g add pr8.ts; g commit -q --no-verify -m pr8
+: > "$LOG"; out=$(prs); rc=$?
+printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 3 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+: > "$LOG"; out=$( SNYK_CODE_FORCE=1 prs ); rc=$?
+expect "T62 forced re-scan reports no supported files on a head with a finding -> exit 3" "$rc" 3
+: > "$LOG"; out=$(prs); rc=$?
+expect "T62a ... and the finding still stands" "$rc" 1
+# Another run saves a finding for this head after the first read of the
+# verdict and before this run takes the lock (which it gets without waiting).
+# The mkdir stand-in writes that finding at the moment the lock is taken.
+printf 'export const pr9 = 9\n' > "$T/pr9.ts"; g add pr9.ts; g commit -q --no-verify -m pr9
+REAL_MKDIR=$(command -v mkdir)
+printf '#!/bin/sh\ncase "$1" in *.lock) printf "%%s high fail\\n" "%s" >> "%s" ;; esac\nexec "%s" "$@"\n' "$(g rev-parse HEAD)" "$PSTAMP" "$REAL_MKDIR" > "$STUB/mkdir"; chmod +x "$STUB/mkdir"
+: > "$LOG"; out=$(prs); rc=$?
+rm -f "$STUB/mkdir"
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T63 finding saved by another run just before the lock -> exit 1, not scanned" "$rc$ran" 10
+: > "$LOG"; out=$(prs); rc=$?
+expect "T63a ... and the finding was not replaced by none" "$rc" 1
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+out=$( sh "$PRS" --help 2>&1 )
+case "$out" in *'HOOK_DIR='*) fail "T55 --help prints code" ;; *'Exit codes'*) pass "T55 --help prints the header comment and no code" ;; *) fail "T55 --help printed nothing useful" ;; esac
+g update-ref -d refs/remotes/origin/main
+rm -f "$PSTAMP"
 
 # A repo-local hook must run under its own shebang, not forced through `sh`.
 # Husky and the pre-commit framework both generate non-sh hooks, so forcing sh

@@ -73,7 +73,7 @@ metered one runs where it adds something.
 |---|---|---|
 | Free, unlimited | `npm audit`, `pip-audit`, `osv-scanner`, `gitleaks` | every commit (hook) and every PR (CI) |
 | Free, GitHub-side | Dependabot alerts + grouped security-update PRs | always on, per repo |
-| Metered (Snyk Free) | `snyk test`, `snyk code test` | before a PR that changes dependencies or app source |
+| Metered (Snyk Free) | `snyk test`, `snyk code test` | `snyk test` at commit time for a manifest whose dependencies changed; `snyk code test` once per branch, before a PR that changes app source |
 
 **A global pre-commit hook should default to warn for the metered scanner, and
 be delta-aware:** test a manifest only when the commit changes its dependency
@@ -108,9 +108,26 @@ same grant also skips those server-side checks as gates on any push by that
 role. Every machine holding a token with that role therefore needs the hook
 installed; track which ones do.
 
+**Snyk Code runs once per branch, before the PR, not at commit time.** A
+daily stamp in the hook is per worktree, so with a worktree per feature every
+new one spends a metered test a day and the month's allowance runs out in its
+first week, after which nothing is scanned. Run it on the committed branch,
+at the same point as the review council:
+
+```bash
+sh ~/.githooks/snyk-code-pr.sh -C <repo>
+```
+
+It spends one test per head commit, and none when the branch changes nothing
+Snyk Code analyzes. Exit `0` is clean or not needed, `1` is findings (triage
+them the same day), `3` means it did **not** scan (cap reached, no CLI, a
+scan error): say so in the PR body, never report it as a pass. Re-run it
+after the PR opens only when later commits change source beyond review
+fixes. The script ships in this repository: `tools/githooks/README.md`.
+
 Before a PR: `snyk test` when the PR adds, removes, or upgrades a dependency;
-`snyk code test` when it changes application source in a language Snyk Code
-covers. A docs-, config-, or test-only PR gets neither Snyk test — CI's free
+`snyk code test` (through the script above) when it changes application
+source in a language Snyk Code covers. A docs-, config-, or test-only PR gets neither Snyk test — CI's free
 scanners still run. Report what ran and what it found in the PR body.
 
 **Sweep Dependabot before every PR.** Checking the queue is part of opening a

@@ -542,7 +542,7 @@ A different mechanism from the guard above, guarding a different moment. The gua
 sh tools/githooks/install.sh   # -> ~/.githooks, sets core.hooksPath (needs gitleaks on PATH)
 ```
 
-Three layers: `gitleaks` on the staged diff (free, ~1 s, **always blocks**), then Snyk Open Source for a manifest whose *resolved dependencies* changed, then Snyk Code at most once per repo per day. The dependency layers default to warn — and since they only report findings that already **have a fix available**, a warn is an obligation rather than a grace period.
+Three layers: `gitleaks` on the staged diff (free, ~1 s, **always blocks**), then Snyk Open Source for a manifest whose *resolved dependencies* changed, then Snyk Code once per branch head before the pull request (`snyk-code-pr.sh`, not at commit time: a per-worktree daily stamp spent a month's allowance in a week). The dependency layers default to warn — and since they only report findings that already **have a fix available**, a warn is an obligation rather than a grace period.
 
 **The secret gate fails closed**, which is the design decision that matters: a secret blocks, and so does a scan that could not be trusted — `gitleaks` missing from PATH, or a scan that errored. An errored scan is not a clean scan. Only that case is overridable, for one commit, explained in the message; a finding never is.
 

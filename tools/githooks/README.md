@@ -52,7 +52,7 @@ accurate, and harmless.
 |---|---|---|---|
 | `gitleaks` on the staged diff | free, ~1 s | **yes, always** | every commit |
 | Snyk Open Source | metered | no (default) | only a manifest whose *resolved dependencies* changed |
-| Snyk Code | metered | no (default) | at most once per repo per day, and only when source is staged |
+| Snyk Code | metered | exit 1 on findings | **not at commit time**: once per branch head, before the pull request, with `snyk-code-pr.sh` |
 
 ### The secret gate fails closed, and that is the whole point
 
@@ -90,6 +90,40 @@ Because of that filter, everything the hook reports already has a fix. The
 CVE you have not read yet — it does **not** license pushing or merging with the
 finding still open. Open the fix the same day.
 
+### Snyk Code runs once per branch, before the pull request
+
+The hook used to run Snyk Code at commit time, at most once a day. The stamp
+that enforced "once a day" lives in the worktree's own git directory, so with
+a worktree per feature every new worktree spent a test each day, and a Free
+plan's monthly allowance was gone in the first week. After that nothing was
+scanned at all.
+
+`snyk-code-pr.sh` moves the test to the pull-request boundary:
+
+```bash
+sh ~/.githooks/snyk-code-pr.sh -C <repo> [<base ref>]
+```
+
+- Nothing Snyk Code analyzes in the branch's diff against the base: no test
+  is spent.
+- One test per head commit and severity threshold. The verdict is saved in
+  the repository's common git directory, so every worktree shares it, and a
+  second run on the same head reuses it, clean or not.
+- The working tree must match the head: Snyk reads files, not commits, so
+  uncommitted changes, untracked source and an uncommitted `.dcignore` or
+  `.snyk` are refused.
+- One scan at a time per repository (a lock directory beside the verdicts).
+
+| Exit | Meaning |
+|---|---|
+| `0` | clean, or no scan needed |
+| `1` | findings at `SNYK_HOOK_SEVERITY` or above |
+| `3` | **not scanned**: cap reached, no `snyk` CLI, a tree that differs from the head, a scan error. Never report this as a pass |
+
+The base defaults to the remote's default branch, then `origin/main`, then
+`origin/master`. The usage counters sit next to the installed script, so a
+machine with two installs (WSL and Git for Windows) counts each separately.
+
 ## Switches
 
 Every switch is enabled by the exact value `1` and nothing else, so a value
@@ -100,7 +134,9 @@ meant to turn one *off* (`false`, `no`, empty) can never turn it on.
 | `SNYK_HOOK_MODE` | `warn` (default), `block` to fail on fixable findings, `off` to skip Snyk entirely — debugging the hook only |
 | `SNYK_SKIP=1` | skip the Snyk tests for one commit; `gitleaks` still runs |
 | `GITLEAKS_DEGRADED_OK=1` | pass one *degraded* scan; never a found secret |
-| `SNYK_CODE_FORCE=1` | run a Code test even with no source staged |
+| `SNYK_CODE_FORCE=1` | run a Code test even with no source staged; for `snyk-code-pr.sh`, scan a head again that already has a verdict |
+| `SNYK_HOOK_CODE_AT_COMMIT=1` | run Snyk Code at commit time as well (at most once per worktree per day, only when source is staged) |
+| `SNYK_CODE_LOCK_WAIT` | seconds `snyk-code-pr.sh` waits for another run in the same repository, default `600` |
 | `SNYK_HOOK_SEVERITY` | severity threshold, default `high` |
 | `SNYK_HOOK_OS_CAP` / `SNYK_HOOK_CODE_CAP` | soft monthly caps (180 / 90) that stop testing before the plan limit |
 | `SNYK_HOOK_ORG` | Snyk org for this commit; or `git config --local hook.snykOrg <org>` per repo. Free-plan budgets are counted per org |
