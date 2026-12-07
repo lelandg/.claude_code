@@ -2316,6 +2316,83 @@ def test_cmd_coderabbit_exit_codes(monkeypatch, capsys):
     assert "available" in capsys.readouterr().out
 
 
+def _cr_cap_note(minutes, updated, allowance=1):
+    # The note CodeRabbit posts for a review it refused with the cap spent
+    # (ChatMaster#133, 2026-12-07).
+    note = _cr_note(minutes, updated, allowance=allowance)
+    note["body"] = note["body"].replace(
+        "> Next included", "> Your organization has reached its usage "
+        "spending cap. Adjust your spending cap in the billing tab.\n"
+        "> Next included")
+    return note
+
+
+def test_coderabbit_credits_pay_for_a_review_over_the_allowance():
+    # The cap was raised after the last refusal: the live note still says
+    # when the next INCLUDED review is, but an attempt now is billed, not
+    # refused, so nothing waits.
+    note = _cr_cap_note(41, NOW - timedelta(minutes=20))
+    raised = NOW - timedelta(minutes=5)
+    lim = pt.coderabbit_limit("acme", [("acme/a#133", note)], NOW, raised)
+    assert lim.credits and lim.over(NOW) and not lim.waiting(NOW)
+    assert lim.free_at == NOW + timedelta(minutes=21)
+    # Without the config key the same note is a wait, as before.
+    assert pt.coderabbit_limit("acme", [("acme/a#133", note)], NOW).waiting(NOW)
+
+
+def test_coderabbit_credits_end_at_the_first_refusal_after_the_raise():
+    raised = NOW - timedelta(hours=3)
+    refused = _cr_cap_note(50, NOW - timedelta(minutes=10))
+    lim = pt.coderabbit_limit("acme", [("acme/a#1", refused)], NOW, raised)
+    assert not lim.credits and lim.waiting(NOW)
+    # ...and stay over once that note's own wait has passed: the estimate
+    # (signal 2) blocks again instead of being billed.
+    old = _cr_cap_note(5, NOW - timedelta(hours=2))
+    spent = _cr_walkthrough(NOW - timedelta(minutes=20))
+    lim = pt.coderabbit_limit("acme", [("acme/a#1", old), ("acme/a#2", spent)],
+                              NOW, raised)
+    assert not lim.credits and lim.estimated and lim.waiting(NOW)
+
+
+def test_coderabbit_credits_cover_the_estimate_too():
+    # Allowance 1/hour, the hour's review already ran, the only note is
+    # older than the raise: over the allowance by estimate, billed.
+    old = _cr_cap_note(52, NOW - timedelta(hours=19))
+    spent = _cr_walkthrough(NOW - timedelta(minutes=20))
+    lim = pt.coderabbit_limit("acme", [("acme/a#124", old), ("acme/a#131", spent)],
+                              NOW, NOW - timedelta(hours=1))
+    assert lim.credits and lim.estimated and lim.over(NOW) and not lim.waiting(NOW)
+
+
+def test_cmd_coderabbit_exits_0_and_says_billed_on_credits(monkeypatch, capsys):
+    monkeypatch.setattr(pt, "datetime", _FrozenClock)
+    monkeypatch.setattr(pt, "_coderabbit_notes", lambda a, r: [
+        ("acme/a#1", _cr_cap_note(30, NOW - timedelta(minutes=10)))])
+    monkeypatch.setattr(pt.time, "sleep", lambda s: pytest.fail("must not sleep"))
+    monkeypatch.setattr(pt, "coderabbit_credits_since",
+                        lambda: NOW - timedelta(minutes=5))
+    assert pt.cmd_coderabbit(repo="acme/a", wait=60) == 0
+    out = capsys.readouterr().out
+    assert "BILLED" in out and "next included review" in out
+    monkeypatch.setattr(pt, "coderabbit_credits_since", lambda: None)
+    assert pt.cmd_coderabbit(repo="acme/a") == 3
+    assert "limited" in capsys.readouterr().out
+
+
+def test_coderabbit_credits_since_reads_the_config(monkeypatch):
+    cfg = {}
+    monkeypatch.setattr(pt, "config", lambda: cfg)
+    assert pt.coderabbit_credits_since() is None
+    cfg["coderabbit_credits_since"] = "2026-12-07T12:34:00Z"
+    assert pt.coderabbit_credits_since() == datetime(2026, 12, 7, 12, 34,
+                                                     tzinfo=timezone.utc)
+    cfg["coderabbit_credits_since"] = "2026-12-07 06:34"      # no zone: UTC
+    assert pt.coderabbit_credits_since().tzinfo is not None
+    cfg["coderabbit_credits_since"] = "yesterday"
+    with pytest.raises(pt.ToolError):
+        pt.coderabbit_credits_since()
+
+
 def test_cmd_coderabbit_wait_sleeps_until_free(monkeypatch):
     monkeypatch.setattr(pt, "datetime", _FrozenClock)
     slept = []

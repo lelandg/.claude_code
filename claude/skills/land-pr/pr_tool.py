@@ -54,6 +54,8 @@ from pathlib import Path
 #   and last the account `gh` is signed in as.
 # The config file is JSON, ~/.claude/land-pr.json (PR_TOOL_CONFIG overrides):
 #   {"owners": ["me", "my-org"], "code_roots": ["~/code"]}
+# `coderabbit_credits_since` (an ISO 8601 time) is explained at "CodeRabbit
+# review limit" below.
 CONFIG_PATH = "~/.claude/land-pr.json"
 
 # Accounts whose open PRs `status` and `sweep` look at, and whose repositories
@@ -2621,6 +2623,15 @@ def cmd_threads(ref: str, resolve: list[str] | None = None, **_: object) -> int:
 #      attempt is refused although no note says so yet. That is the case a
 #      note cannot show (seen 2026-12-06: the hour's one review had
 #      gone to another PR, and every limited PR had since merged).
+# Usage credits. Over the allowance CodeRabbit does not refuse a review while
+# the account's monthly usage spending cap has room: it runs the review and
+# bills it per reviewed file. It posts a limit note only for a review it
+# refused, and the note then names the cap ("reached its usage spending
+# cap"). Nothing public states the money left, so the owner states it: the
+# config key `coderabbit_credits_since` holds the time the cap was last
+# raised (ISO 8601). From then until a limit note newer than it appears, an
+# attempt over the allowance is billed, not refused, and there is nothing to
+# wait for. The first refusal after that time ends it by itself.
 # Signal 2 is an estimate. A review is counted from the reviews CodeRabbit
 # submitted on the PR, and from its one walkthrough comment per PR (edited on
 # every review, so it shows a review that posted no findings, but only the
@@ -2643,9 +2654,16 @@ class ReviewLimit:
     source: str = ""                  # OWNER/NAME#N that set free_at
     estimated: bool = False           # free_at from counted reviews, not a note
     recent: int = 0                   # reviews seen in the last CR_WINDOW_MIN
+    credits: bool = False             # usage credits pay for a review over it
+
+    def over(self, now: datetime) -> bool:
+        """The included allowance is used up for now."""
+        return self.free_at is not None and self.free_at > now
 
     def waiting(self, now: datetime) -> bool:
-        return self.free_at is not None and self.free_at > now
+        """The next attempt would be refused: over the allowance, and no
+        usage credits to bill it to."""
+        return self.over(now) and not self.credits
 
 
 def _cr_stamp(c: dict) -> datetime | None:
@@ -2657,13 +2675,32 @@ def _cr_stamp(c: dict) -> datetime | None:
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
+def coderabbit_credits_since() -> datetime | None:
+    """When the owner last raised the usage spending cap, from the config key
+    `coderabbit_credits_since`; None when unset. Malformed is an error: a
+    typo must not quietly start or stop spending."""
+    value = config().get("coderabbit_credits_since")
+    if value in (None, ""):
+        return None
+    try:
+        at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ToolError("coderabbit_credits_since in the land-pr config must "
+                        f"be an ISO 8601 time, not {value!r}") from exc
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
 def coderabbit_limit(account: str, notes: list[tuple[str, dict]],
-                     now: datetime | None = None) -> ReviewLimit:
+                     now: datetime | None = None,
+                     credits_since: datetime | None = None) -> ReviewLimit:
     """The account's limit, from ``notes``: ``(pr_ref, comment)`` pairs where
     a comment is GitHub's issue-comment JSON. Pure, for testing. Without
-    ``now`` only limit notes are read (signal 1)."""
+    ``now`` only limit notes are read (signal 1). ``credits_since``: usage
+    credits have paid for reviews over the allowance since then, unless a
+    limit note newer than it shows a review that was refused anyway."""
     limit = ReviewLimit(account)
     newest_note: datetime | None = None
+    last_refusal: datetime | None = None
     window = timedelta(minutes=CR_WINDOW_MIN)
     oldest = now - timedelta(hours=CR_LOOKBACK_HOURS) if now else None
     submitted: dict[str, list[datetime]] = {}   # reviews CodeRabbit submitted
@@ -2685,12 +2722,18 @@ def coderabbit_limit(account: str, notes: list[tuple[str, dict]],
             if _CR_WALKTHROUGH in body:
                 walkthrough[ref] = max(at, walkthrough.get(ref, at))
             continue
+        last_refusal = at if last_refusal is None else max(last_refusal, at)
         free_at = at + timedelta(minutes=int(m.group(1)))
         if limit.free_at is None or free_at > limit.free_at:
             limit.free_at, limit.source = free_at, ref
         a = _CR_ALLOWANCE.search(body)
         if a and (newest_note is None or at >= newest_note):
             newest_note, limit.allowance = at, int(a.group(1))
+    # A note is a review CodeRabbit refused. One at or after `credits_since`
+    # means the cap is spent again (or the review was too large for what is
+    # left of it), so the credits are over until the owner raises it.
+    limit.credits = credits_since is not None and (
+        last_refusal is None or last_refusal < credits_since)
     if now is None:
         return limit
     # No upper bound: a review stamped after `now` (it finished while the
@@ -2705,7 +2748,7 @@ def coderabbit_limit(account: str, notes: list[tuple[str, dict]],
         reviews += [(at, ref) for at in stamps]
     recent = sorted(reviews)
     limit.recent = len(recent)
-    if limit.allowance and len(recent) >= limit.allowance and not limit.waiting(now):
+    if limit.allowance and len(recent) >= limit.allowance and not limit.over(now):
         # The oldest review still inside the allowance frees the next slot.
         at, ref = recent[-limit.allowance]
         limit.free_at, limit.source, limit.estimated = at + window, ref, True
@@ -2779,26 +2822,36 @@ def cmd_coderabbit(owner: list[str] | None = None, repo: str | None = None,
     signed-in developer (the allowance is per developer, per account)?
 
     The allowance belongs to the account, so even with --repo every
-    repository of that account is read."""
+    repository of that account is read. Exit 0 also when the allowance is
+    used up but usage credits pay for the review (`coderabbit_credits_since`
+    in the config): the line printed says it will be billed."""
     accounts = [repo.split("/")[0]] if repo else _owners(owner)
     if not accounts:
         raise ToolError("no account to check: pass --owner or --repo, or sign in to gh")
     deadline = time.monotonic() + max(wait, 0.0) * 60
     while True:
         now = datetime.now(timezone.utc)
-        limits = [coderabbit_limit(a, _coderabbit_notes(a, None), now)
+        since = coderabbit_credits_since()
+        limits = [coderabbit_limit(a, _coderabbit_notes(a, None), now, since)
                   for a in accounts]
         blocked = [lim for lim in limits if lim.waiting(now)]
         for lim in limits:
             per = f"{lim.allowance}/hour" if lim.allowance else "allowance unknown"
-            if lim.waiting(now):
+            if lim.over(now):
                 mins = int((lim.free_at - now).total_seconds() // 60) + 1
                 why = (f"estimated: {lim.recent} review"
                        f"{'s' if lim.recent != 1 else ''} in the last "
                        f"{CR_WINDOW_MIN} min, oldest counted on {lim.source}"
                        if lim.estimated else f"note on {lim.source}")
-                print(f"{lim.account}: CodeRabbit limited ({per}; {why}); "
-                      f"next review ~{lim.free_at.astimezone():%H:%M} local, in ~{mins} min")
+                nxt = (f"next included review ~{lim.free_at.astimezone():%H:%M} "
+                       f"local, in ~{mins} min")
+                if lim.credits:
+                    print(f"{lim.account}: CodeRabbit review available on usage "
+                          f"credits, BILLED per reviewed file ({per}; {why}); "
+                          f"{nxt}; no refusal since the cap was raised "
+                          f"{since.astimezone():%Y-%m-%d %H:%M} local")
+                else:
+                    print(f"{lim.account}: CodeRabbit limited ({per}; {why}); {nxt}")
             else:
                 print(f"{lim.account}: CodeRabbit review available ({per}; "
                       f"{lim.recent} review{'s' if lim.recent != 1 else ''} "
@@ -2870,7 +2923,8 @@ def main(argv: list[str] | None = None) -> int:
     scope(cr)
     cr.add_argument("--wait", type=float, default=0.0, metavar="MIN",
                     help="sleep until the limit lifts, at most MIN minutes "
-                         "(default 0: report and exit 3 if limited)")
+                         "(default 0: report and exit 3 if limited); no wait "
+                         "while usage credits pay for the review")
 
     args = ap.parse_args(argv)
     verbs = {"status": cmd_status, "land": cmd_land, "sweep": cmd_sweep,
