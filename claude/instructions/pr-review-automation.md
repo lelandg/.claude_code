@@ -170,16 +170,27 @@ half hours; another took five CodeRabbit rounds, where the last three found
 one or two small things each. Two rounds, then stop:
 
 - **Council: one run before the PR opens, and at most one re-run.** Fix the
-  findings and go on. The re-run is for a fix that was itself substantive
-  (new logic, not a reworded line) or for substantive commits that landed
-  later; a commit that only fixes review findings needs none. Never a third
-  run without the owner's say.
+  findings and go on. The re-run happens before merging when the commits
+  since the first run do either of two things: add work the council has not
+  seen (anything beyond review fixes and the version bump), or fix a finding
+  by adding new logic (a new branch, function or behaviour). A commit that
+  only corrects what a reviewer flagged, with no new logic, needs no re-run.
+  If commits after the re-run would call for a third run, stop: the PR is
+  still growing. Ask the owner, or move the new work to its own PR. This is how
+  the "re-run it once before merging" sentence in `AGENTS.md` is applied:
+  once.
 - **CodeRabbit: the review when the PR is marked ready, and the review of
   the one push that fixes its findings.** That is rounds one and two.
 - **After round two, fix only what is major**: a security hole, lost or
-  corrupted data, a wrong result a user would see, a broken build or test,
-  or two rule files that contradict each other. That fix is one more push.
-  Read its review for major findings only; it does not reopen the loop.
+  corrupted data, a wrong result a user would see, a crash, a hang or
+  another availability failure, a broken build or test, a change that
+  breaks a written rule (an error that is not logged, for example), or two
+  rule files that contradict each other.
+- **A major finding is always fixed, whenever it arrives.** Put the major
+  fixes from one review into one push, and read that push's review for
+  major findings only. If it raises another major finding, fix that too, the
+  same way; there is no limit on major fixes. What the cap ends is fixing
+  the rest.
 - **Everything else from round two onwards is answered, not fixed.** Reply
   in the thread with the reason, open a GitHub issue when the finding is
   real and worth doing later (link it in the reply), and resolve the thread.
