@@ -3,6 +3,12 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.23.1] - 2026-12-08
+
+- `snyk-code-pr.sh` no longer says it took over a stale lock it could not remove; it names the directory to delete.
+- `snyk-code-pr.sh` refuses to scan when git cannot report the index flags.
+- A Snyk Code verdict that cannot be saved no longer leaves a temp file behind.
+
 ## [0.23.0] - 2026-12-07
 
 - Snyk Code now runs once per branch before the pull request (`tools/githooks/snyk-code-pr.sh`) instead of at commit time, so a worktree-per-feature workflow no longer spends a metered test per worktree per day.

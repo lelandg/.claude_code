@@ -122,7 +122,9 @@ tree_differs() {
     echo "git status failed, so the working tree could not be compared with the head"
   elif [ -n "$_st" ]; then
     echo "uncommitted changes to tracked files; commit first"
-  elif git ls-files -v 2>/dev/null | grep -q '^[a-zS] '; then
+  elif ! _lv=$(git ls-files -v 2>/dev/null); then
+    echo "git ls-files failed, so the index flags could not be read"
+  elif printf '%s\n' "$_lv" | LC_ALL=C grep -q '^[a-zS] '; then
     # Two index flags make git call a tree clean when it is not the head.
     # skip-worktree (S, a sparse checkout): the file may be absent, so Snyk
     # would not read source the head contains. assume-unchanged (a lowercase
@@ -137,7 +139,8 @@ tree_differs() {
     # versions before 1.1307.0, and this script does not pin one). A copy
     # that is not in the head (untracked or git-ignored) would shape a
     # verdict saved for the head. A tracked copy with edits is caught by
-    # `git status` above.
+    # `git status` above. (The untracked-source check above is separate: it
+    # uses git's own ignore rules, whatever the Snyk CLI version.)
     for _f in .dcignore .snyk .gitignore; do
       if [ -e "$_f" ] && ! git ls-files --error-unmatch -- "$_f" >/dev/null 2>&1; then
         echo "$_f is not committed, and Snyk Code reads it to choose what it scans; commit or remove it first"
@@ -161,14 +164,20 @@ fi
 # than 30 minutes is a killed run's, and is taken over.
 LOCK="$STAMPS.lock"
 LOCK_WAIT=${SNYK_CODE_LOCK_WAIT:-600}
-_waited=0
+_waited=0; _stale=0
 until mkdir "$LOCK" 2>/dev/null; do
   if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then
-    log "taking over a Snyk Code lock older than 30 minutes ($LOCK)"
     # Retry at once only when the removal worked. A lock that cannot be
     # removed (not empty, no permission) is waited on like a live one, so
     # the wait limit below still ends the loop.
-    if rmdir "$LOCK" 2>/dev/null; then continue; fi
+    if rmdir "$LOCK" 2>/dev/null; then
+      log "took over a Snyk Code lock older than 30 minutes ($LOCK)"
+      continue
+    fi
+    if [ "$_stale" = 0 ]; then
+      _stale=1
+      log "a Snyk Code lock older than 30 minutes could not be removed ($LOCK); if no run is active, delete that directory by hand"
+    fi
   fi
   if [ "$_waited" -ge "$LOCK_WAIT" ]; then
     no_verdict "another Snyk Code run holds $LOCK and did not finish in ${LOCK_WAIT}s; Snyk Code NOT run"
@@ -200,25 +209,36 @@ usage_inc "$ORG" code
 # The scan took a minute or two. If the head moved or the tree changed under
 # it, the result describes neither: save nothing.
 if [ "$(git rev-parse --verify -q 'HEAD^{commit}')" != "$HEAD_SHA" ] || [ -n "$(tree_differs)" ]; then
-  no_verdict "the head or the working tree changed while Snyk Code ran (exit $rc); no verdict saved. Run it again"
+  # An older verdict for this head (this was a forced re-scan) would answer a
+  # plain retry without scanning, so the retry has to be forced too.
+  _again="Run it again"
+  [ -z "$SAVED" ] || _again="An older verdict ($SAVED) is still on file for this head, so run it again with SNYK_CODE_FORCE=1"
+  no_verdict "the head or the working tree changed while Snyk Code ran (exit $rc); no verdict saved. $_again"
 fi
 
 # stamp <pass|fail>: one line per head and threshold, newest 200 kept. The
 # temp name carries the PID: sibling worktrees share this file, and two runs
 # writing one temp name would lose a verdict. A lost line costs a re-scan.
+# Fails (and leaves no temp file) when the line could not be published; a
+# directory in the file's place would swallow the mv, so it is refused first.
 stamp() {
-  { grep -v "^$KEY " "$STAMPS" 2>/dev/null | tail -n 199; printf '%s %s\n' "$KEY" "$1"; } > "$STAMPS.tmp.$$" \
-    && mv "$STAMPS.tmp.$$" "$STAMPS"
+  [ ! -d "$STAMPS" ] || return 1
+  if { grep -v "^$KEY " "$STAMPS" 2>/dev/null | tail -n 199; printf '%s %s\n' "$KEY" "$1"; } > "$STAMPS.tmp.$$" \
+    && mv "$STAMPS.tmp.$$" "$STAMPS"; then
+    return 0
+  fi
+  rm -f "$STAMPS.tmp.$$"
+  return 1
 }
 case $rc in
-  0) stamp pass || log "the verdict could not be saved ($STAMPS); the next run scans this head again"
+  0) stamp pass || log "the clean verdict could not be saved ($STAMPS); the next run reuses whatever that file holds for this head, or scans again"
      log "Snyk Code: clean at $SEVERITY+"; exit 0 ;;
   1) stamp fail || log "the finding could NOT be saved ($STAMPS): an older verdict for this head may still be on file, so fix that file or scan with SNYK_CODE_FORCE=1"
      log "Snyk Code found $SEVERITY+ issues. Triage them the same day; a finding is never ignored"; exit 1 ;;
   3) if [ "$SAVED" = fail ]; then
        no_verdict "Snyk Code reported no supported files (exit 3) on a head with a saved finding; that is not a clean scan"
      fi
-     stamp none || log "the verdict could not be saved ($STAMPS); the next run tries this head again"
+     stamp none || log "the verdict could not be saved ($STAMPS); the next run reuses whatever that file holds for this head, or scans again"
      log "Snyk Code: no supported files, nothing to scan"; exit 0 ;;
   *) no_verdict "Snyk Code error (exit $rc); no verdict. Snyk Code NOT run to completion" ;;
 esac

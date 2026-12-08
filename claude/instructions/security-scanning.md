@@ -128,7 +128,7 @@ fixes. The script ships in this repository: `tools/githooks/README.md`.
 
 Before a PR: `snyk test` when the PR adds, removes, or upgrades a dependency;
 `snyk code test` (through the script above) when it changes application
-source in a language Snyk Code covers. A docs- or config-only PR gets neither Snyk test (the script decides by file type, so a PR that changes only test source is still scanned) — CI's free
+source in a language Snyk Code covers. A PR that changes only docs or data-format config (`.md`, `.json`, `.yml`, `.toml`) gets neither Snyk test (the script decides by file type, so test source, and config written in a source language, is still scanned) — CI's free
 scanners still run. Report what ran and what it found in the PR body.
 
 **Sweep Dependabot before every PR.** Checking the queue is part of opening a
