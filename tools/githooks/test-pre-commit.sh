@@ -3,7 +3,7 @@
 # source gate, and the secret gate. Runs the CANONICAL hook next to this script
 # (not the installed copy) in a throwaway repo. No Snyk quota is spent: most
 # cases use SNYK_HOOK_MODE=off, and the end-to-end cases put a stub `snyk`
-# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T69). Needs git, node, and gitleaks on PATH.
+# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T70). Needs git, node, and gitleaks on PATH.
 #
 #   sh tools/githooks/test-pre-commit.sh
 #
@@ -452,6 +452,16 @@ rm -f "$STUB/git"
 ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
 expect "T69 index flags cannot be read -> refused (exit 3), not spent" "$rc$ran" 30
 saw   "T69a ... and says why" "$out" "index flags could not be read"
+# A forced re-scan whose tree changes under it saves nothing, and the older
+# verdict would answer a plain retry: the message says to force the retry.
+: > "$LOG"; out=$(prs); rc=$?
+expect "T70 setup: this head has a clean verdict" "$rc" 0
+printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) printf "export const late = 1\n" > "%s/late.ts"; exit 1 ;; esac\nexit 0\n' "$LOG" "$T" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+: > "$LOG"; out=$( SNYK_CODE_FORCE=1 prs ); rc=$?
+rm -f "$T/late.ts"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+expect "T70a forced re-scan, tree changed under it -> exit 3" "$rc" 3
+saw   "T70b ... and says the retry must be forced" "$out" "again with SNYK_CODE_FORCE=1"
 # Snyk's exit 3 is "no supported files": not a clean scan, and never a pass.
 printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 3 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
 printf 'export const pr7 = 7\n' > "$T/pr7.ts"; g add pr7.ts; g commit -q --no-verify -m pr7
