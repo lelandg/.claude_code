@@ -109,7 +109,8 @@ folder from `core.hooksPath` and works for the default `~/.githooks` and for
 a custom destination alike.
 
 The script decides by file type, not by what a file is for: a branch that
-changes only test source is still scanned.
+changes only test source, or config written in a source language, is still
+scanned.
 
 **If you run `SNYK_HOOK_MODE=block`, read this before upgrading.** Block mode
 used to stop a commit on a fresh Snyk Code finding. It no longer asks for a
@@ -125,8 +126,13 @@ set `SNYK_HOOK_CODE_AT_COMMIT=1` as well.
 - The working tree must match the head: Snyk reads files, not commits, so
   uncommitted changes, untracked source, an uncommitted `.dcignore`, `.snyk`
   or root `.gitignore`, and files flagged skip-worktree (a sparse checkout)
-  or assume-unchanged are refused.
-- One scan at a time per repository (a lock directory beside the verdicts).
+  or assume-unchanged are refused. So is a tree whose index flags cannot be
+  read.
+- One scan at a time per repository (a lock directory beside the verdicts). A
+  lock older than 30 minutes is taken over; one that cannot be removed is
+  named in the message, to delete by hand when no run is active.
+- A verdict that cannot be saved is reported, and the scan's own result is
+  still the exit code.
 
 | Exit | Meaning |
 |---|---|

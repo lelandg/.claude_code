@@ -3,7 +3,7 @@
 # source gate, and the secret gate. Runs the CANONICAL hook next to this script
 # (not the installed copy) in a throwaway repo. No Snyk quota is spent: most
 # cases use SNYK_HOOK_MODE=off, and the end-to-end cases put a stub `snyk`
-# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T67). Needs git, node, and gitleaks on PATH.
+# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T68). Needs git, node, and gitleaks on PATH.
 #
 #   sh tools/githooks/test-pre-commit.sh
 #
@@ -213,6 +213,9 @@ expect "T18 non-ASCII manifest dir -> listed unquoted for the manifest scan" "$(
 # --- end to end: the daily stamp, with a stub snyk (no quota spent) --------
 # A copy of the hook runs from a temp dir: the usage counters write next to
 # the hook, and the canonical tree must stay clean.
+# These cases, and the snyk-code-pr.sh ones below, assert the defaults: a
+# switch exported by the caller must not change what they test.
+unset SNYK_CODE_FORCE SNYK_HOOK_CODE_AT_COMMIT SNYK_HOOK_SEVERITY SNYK_HOOK_CODE_CAP SNYK_CODE_LOCK_WAIT SNYK_HOOK_ORG
 HK=$(mktemp -d); STUB=$(mktemp -d); LOG="$STUB/calls"
 cp "$HOOK" "$HERE/_lib.sh" "$HK/"
 printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"; : > "$LOG"
@@ -265,9 +268,6 @@ printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x 
 # Runs the copy in $HK, so the usage counter lands next to it and not in the
 # canonical tree. Each case uses paths no other case has committed.
 cp "$HERE/snyk-code-pr.sh" "$HK/"
-# These cases assert the script's defaults: a switch exported by the caller
-# must not change what they test.
-unset SNYK_CODE_FORCE SNYK_HOOK_CODE_AT_COMMIT SNYK_HOOK_SEVERITY SNYK_HOOK_CODE_CAP SNYK_CODE_LOCK_WAIT SNYK_HOOK_ORG
 PRS="$HK/snyk-code-pr.sh"
 PSTAMP="$(g rev-parse --absolute-git-dir)/snyk-code-pr-stamps"
 prs() { ( PATH="$STUB:$PATH" sh "$PRS" -C "$T" "$@" 2>&1 ); }
@@ -399,6 +399,7 @@ printf 'export const pr6b = 6
 : > "$LOG"; out=$( SNYK_CODE_LOCK_WAIT=0 prs ); rc=$?
 ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
 expect "T64 stale lock that cannot be removed -> exit 3, no endless retry" "$rc$ran" 30
+saw   "T64a ... and says to delete it by hand" "$out" "by hand"
 rm -rf "$PSTAMP.lock"
 # skip-worktree hides a file from the working tree while git calls it clean.
 g update-index --skip-worktree pr6b.ts
@@ -423,6 +424,15 @@ ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
 expect "T67 untracked root .gitignore -> refused (exit 3), not spent" "$rc$ran" 30
 saw   "T67a ... and names the file" "$out" ".gitignore"
 rm -f "$T/.gitignore"
+# A verdict that cannot be published is reported, and leaves no temp file.
+mv "$PSTAMP" "$PSTAMP.keep"; mkdir "$PSTAMP"
+: > "$LOG"; out=$(prs); rc=$?
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T68 verdict file cannot be written -> the scan's result, one test" "$rc$ran" 01
+saw   "T68a ... and says the verdict was not saved" "$out" "could not be saved"
+left=$(find "$(dirname "$PSTAMP")" -maxdepth 1 -name 'snyk-code-pr-stamps.tmp.*' | wc -l | tr -d ' ')
+expect "T68b ... and no temp file is left behind" "$left" 0
+rmdir "$PSTAMP"; mv "$PSTAMP.keep" "$PSTAMP"
 # Snyk's exit 3 is "no supported files": not a clean scan, and never a pass.
 printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 3 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
 printf 'export const pr7 = 7\n' > "$T/pr7.ts"; g add pr7.ts; g commit -q --no-verify -m pr7
