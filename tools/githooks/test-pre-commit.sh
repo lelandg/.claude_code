@@ -3,7 +3,7 @@
 # source gate, and the secret gate. Runs the CANONICAL hook next to this script
 # (not the installed copy) in a throwaway repo. No Snyk quota is spent: most
 # cases use SNYK_HOOK_MODE=off, and the end-to-end cases put a stub `snyk`
-# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T68). Needs git, node, and gitleaks on PATH.
+# first on PATH. Also covers snyk-code-pr.sh (cases T40 to T69). Needs git, node, and gitleaks on PATH.
 #
 #   sh tools/githooks/test-pre-commit.sh
 #
@@ -215,7 +215,7 @@ expect "T18 non-ASCII manifest dir -> listed unquoted for the manifest scan" "$(
 # the hook, and the canonical tree must stay clean.
 # These cases, and the snyk-code-pr.sh ones below, assert the defaults: a
 # switch exported by the caller must not change what they test.
-unset SNYK_CODE_FORCE SNYK_HOOK_CODE_AT_COMMIT SNYK_HOOK_SEVERITY SNYK_HOOK_CODE_CAP SNYK_CODE_LOCK_WAIT SNYK_HOOK_ORG
+unset SNYK_CODE_FORCE SNYK_HOOK_CODE_AT_COMMIT SNYK_HOOK_SEVERITY SNYK_HOOK_CODE_CAP SNYK_CODE_LOCK_WAIT SNYK_HOOK_ORG SNYK_SKIP SNYK_HOOK_CHAINED
 HK=$(mktemp -d); STUB=$(mktemp -d); LOG="$STUB/calls"
 cp "$HOOK" "$HERE/_lib.sh" "$HK/"
 printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"; : > "$LOG"
@@ -433,6 +433,25 @@ saw   "T68a ... and says the verdict was not saved" "$out" "could not be saved"
 left=$(find "$(dirname "$PSTAMP")" -maxdepth 1 -name 'snyk-code-pr-stamps.tmp.*' | wc -l | tr -d ' ')
 expect "T68b ... and no temp file is left behind" "$left" 0
 rmdir "$PSTAMP"; mv "$PSTAMP.keep" "$PSTAMP"
+# The directory is refused before anything is written. A failed mv is the
+# case that leaves a temp file to clean up: the stand-in mv always fails.
+printf '#!/bin/sh\nexit 1\n' > "$STUB/mv"; chmod +x "$STUB/mv"
+: > "$LOG"; out=$(prs); rc=$?
+rm -f "$STUB/mv"
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T68c verdict file cannot be replaced -> the scan's result, one test" "$rc$ran" 01
+saw   "T68d ... and says the verdict was not saved" "$out" "could not be saved"
+left=$(find "$(dirname "$PSTAMP")" -maxdepth 1 -name 'snyk-code-pr-stamps.tmp.*' | wc -l | tr -d ' ')
+expect "T68e ... and the temp file it wrote is removed" "$left" 0
+# The index flags cannot be read: unknown is not clean. The stand-in git
+# fails that one call and passes every other one through.
+REAL_GIT=$(command -v git)
+printf '#!/bin/sh\ncase "$*" in "ls-files -v") exit 1 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$STUB/git"; chmod +x "$STUB/git"
+: > "$LOG"; out=$(prs); rc=$?
+rm -f "$STUB/git"
+ran=$(grep -c '^code test' "$LOG" 2>/dev/null)
+expect "T69 index flags cannot be read -> refused (exit 3), not spent" "$rc$ran" 30
+saw   "T69a ... and says why" "$out" "index flags could not be read"
 # Snyk's exit 3 is "no supported files": not a clean scan, and never a pass.
 printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 3 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
 printf 'export const pr7 = 7\n' > "$T/pr7.ts"; g add pr7.ts; g commit -q --no-verify -m pr7
