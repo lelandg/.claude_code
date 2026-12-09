@@ -185,3 +185,56 @@ day instead: fix it now when the change is contained, otherwise record the
 verdict — exploitable path or not, with the reasoning — in the PR body, or in
 an ignore-file entry carrying a reason and an expiry. Triage is not optional,
 and an untriaged SAST finding counts as real.
+
+### Fork pull requests: approving their workflow runs (2026-12-09)
+
+Every public repo, and each organization's default, requires approval
+before a fork PR's workflows run, for **all outside contributors**
+(`approval_policy=all_external_contributors`). "First-time contributors only"
+(GitHub's default) trusts anyone who once landed a typo fix. Private repos
+refuse the setting. A repo made public later needs it set:
+`new_repo.py check` reports it, and `create`/`adopt` set it.
+
+A held run shows as `action_required`. List them with
+`gh api "repos/<o>/<r>/actions/runs?status=action_required"`. Approving runs
+the **fork's** copy of the workflow on the **fork's** code, with no secrets
+and a read-only token. The risk is runner abuse and poisoned artifacts that a
+later privileged workflow picks up. First find out what the repo's
+`pull_request` workflows execute. `security.yml` only scans (npm runs with
+`--ignore-scripts`). A repo with a `tests.yml`/`ci.yml` runs the PR's code.
+
+- **Approve after a glance:** the PR changes only docs, source, or tests, the
+  repo's PR workflows are scanner-only, and `.github/` is untouched.
+- **Analyze first** (read the diff of the pinned SHA, below; check that SHA
+  out with `git worktree add <dir> <SHA>` and run the `scan-source` skill on
+  that tree, never on the fork branch, which can move): any change to `.github/**` (workflows, `action.yml`, Dependabot
+  config); anything CI executes or installs (`package.json` scripts or
+  dependencies, lockfiles, `requirements*.txt`, `pyproject.toml`, `setup.py`,
+  `conftest.py`, `Makefile`, Dockerfile, build scripts, the pre-commit
+  config); test files in a repo whose CI runs tests; a new dependency,
+  binary, or minified file.
+- **Do not approve; tell the owner:** `pull_request_target`, changed workflow
+  triggers or `permissions:`, `curl | sh`, base64 or obfuscated code, network
+  calls in tests, or a dependency named like a known package.
+- **Pin the commit first, once.** Fetch the PR head from the remote that
+  hosts the PR (the base repository: `upstream` in a fork checkout), one time,
+  and record its SHA: `git fetch <base-remote> pull/<N>/head && git rev-parse
+  FETCH_HEAD`. Review that SHA and nothing else. Never fetch again during the
+  same review.
+- **Every new push** creates a new held run. List what changed since the
+  commit you approved: `git diff --no-renames --name-only <old> <SHA>`
+  (`--no-renames` lists both sides of a move, so a workflow moved out of
+  `.github/` still shows). Do not use the compare API for this: it lists at
+  most 300 files and does not say when it cut the list. If `<old>` is gone
+  (a force push), review the whole PR again as if it were new.
+- **Approve only the run for the pinned SHA.** Each held run executes its own
+  `head_sha`, and a run for an older push stays approvable. Approve a run
+  only when its `head_sha` equals the recorded SHA, never one for another
+  commit.
+- **Approving is the owner's call** unless he asked you to handle a specific
+  PR. Report which group the run falls in and why. Held runs expire after
+  30 days.
+- **CodeRabbit is not the gate.** It is advisory, it reviews code quality
+  rather than intent, and the attacker writes the text it reads. Treat a
+  finding as a reason to look closer. A clean review clears nothing.
+  GitGuardian checks secrets only.

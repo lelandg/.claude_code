@@ -37,6 +37,7 @@ from pathlib import Path
 
 TEMPLATE = os.environ.get("NEW_REPO_TEMPLATE") or "Chameleon-Labs-LLC/secure-repo-template"
 ACTIONS_APP = 15368  # GitHub Actions: only Actions can satisfy the required checks
+FORK_APPROVAL = "all_external_contributors"  # who must be approved before fork PR workflows run
 # The job names of the template's security workflow; override for another template.
 DEFAULT_CHECKS = ["gitleaks", "osv-scanner", "zizmor", "npm audit", "npm audit signatures",
                   "hook test suite", "shellcheck"]
@@ -147,6 +148,19 @@ def apply_settings(repo: str, with_ruleset: bool):
     c, t = gh("api", "-X", "PUT", f"repos/{repo}/private-vulnerability-reporting")
     step("private vulnerability reporting", c, t, required=False,
          soft="GitHub offers it on public repositories only" if "404" in t else "")
+    # A fork pull request's workflows run only after someone with write access
+    # approves them, for every outside contributor: "first-time contributors only"
+    # (GitHub's default) trusts anyone who once landed a typo fix. Private
+    # repositories refuse the setting (forks of them do not run workflows).
+    # Fail closed: a visibility that cannot be read is NOT SET, never a silent skip.
+    label = "fork PR workflows need approval (all outside contributors)"
+    c, vis = gh("api", f"repos/{repo}", "--jq", ".visibility")
+    if c != 0 or vis.strip() not in ("public", "private", "internal"):
+        step(label, 1, vis, soft=f"could not read the repository's visibility ({vis.strip()[:80] or c})")
+    elif vis.strip() == "public":
+        c, t = gh("api", "-X", "PUT", f"repos/{repo}/actions/permissions/fork-pr-contributor-approval",
+                  "-f", f"approval_policy={FORK_APPROVAL}")
+        step(label, c, t)
     c, t = gh("label", "create", "no-ai-review", "-R", repo, "-c", "ededed", "--force",
               "-d", "Skip all automated AI code review on this PR")
     step("label no-ai-review", c, t, required=False)
@@ -219,8 +233,13 @@ def cmd_check(a):
     c, t = gh("api", f"repos/{repo}/private-vulnerability-reporting", "--jq", ".enabled")
     if vis == "public":
         line(t.strip() == "true", "private vulnerability reporting")
+        c, t = gh("api", f"repos/{repo}/actions/permissions/fork-pr-contributor-approval",
+                  "--jq", ".approval_policy")
+        line(t.strip() == FORK_APPROVAL, "fork PR workflows need approval (all outside contributors)",
+             "" if t.strip() == FORK_APPROVAL else (t.strip() or "unreadable"))
     else:
         print("  n/a      private vulnerability reporting (public repositories only)")
+        print("  n/a      fork PR workflow approval (public repositories only)")
     # The rules that actually apply to the default branch, from every active ruleset:
     # any active ruleset is not enough (it may cover tags or another branch).
     c, t = gh("api", f"repos/{repo}/rules/branches/{branch}")
@@ -261,6 +280,7 @@ def cmd_create(a):
               "(unpinned: set NEW_REPO_TEMPLATE_SHA to pin it)")
     print(f"  clone to {dest}")
     print("  then: Dependabot alerts + security updates, private vulnerability reporting,")
+    print("        fork PR workflow approval for all outside contributors (public only),")
     print(f"        label no-ai-review, branch ruleset (PR + {len(CHECKS)} checks, admin bypass)")
     if not a.apply:
         print("dry run. Add --apply to do it.")

@@ -61,7 +61,7 @@ supply-chain compromises (e.g. tj-actions/changed-files).
 
 ### Dependencies, advisories, and scanning
 
-Full text (read it before any dependency, advisory, or scanner work):
+Full text (read it before any dependency, advisory, scanner, or fork-PR work):
 `~/.claude/instructions/security-scanning.md`. The rules:
 
 - **Remediation wins.** A reported vulnerability (Snyk, `npm audit`,

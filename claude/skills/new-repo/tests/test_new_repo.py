@@ -276,13 +276,17 @@ def test_resume_pushes_without_creating(monkeypatch, tmp_path, nr):
     assert [c for c in calls if c[0] == "git"]
 
 
-def _gh_settings(fail=(), covered=False, default="main"):
+def _gh_settings(fail=(), covered=False, default="main", visibility="private"):
     posted = []
 
     def gh(*args, **kw):
         joined = " ".join(args)
         if joined.endswith("--jq .default_branch"):
             return 0, default
+        if joined.endswith("--jq .visibility"):
+            return 0, visibility
+        if "PUT" in args:
+            gh.puts.append(joined)
         if "rules/branches/" in joined:
             return 0, _rules(checks=new_repo.CHECKS) if covered else "[]"
         if "POST" in args:
@@ -291,6 +295,7 @@ def _gh_settings(fail=(), covered=False, default="main"):
             if f in joined:
                 return 1, "HTTP 403: not available"
         return 0, ""
+    gh.puts = []
     return gh, posted
 
 
@@ -320,6 +325,55 @@ def test_settings_add_ruleset_unless_branch_already_covered(monkeypatch, nr):
     lines, _ = nr.apply_settings("acme/x", with_ruleset=True)
     assert not posted and any(ln.strip().startswith("kept") for ln in lines)
 
+
+
+def test_settings_public_repo_requires_approval_for_all_outside_contributors(monkeypatch, nr):
+    gh, _ = _gh_settings(visibility="public")
+    monkeypatch.setattr(nr, "gh", gh)
+    lines, failed = nr.apply_settings("acme/x", with_ruleset=False)
+    assert not failed
+    assert any("fork-pr-contributor-approval" in p and "approval_policy=all_external_contributors" in p
+               for p in gh.puts)
+    gh, _ = _gh_settings(visibility="public", fail=("fork-pr-contributor-approval",))
+    monkeypatch.setattr(nr, "gh", gh)
+    lines, failed = nr.apply_settings("acme/x", with_ruleset=False)
+    assert failed and any("NOT SET  fork PR workflows" in ln for ln in lines)
+
+
+def test_settings_unreadable_visibility_fails_closed(monkeypatch, nr):
+    for vis in ("", "HTTP 502: Bad Gateway"):
+        gh, _ = _gh_settings(visibility=vis)
+        monkeypatch.setattr(nr, "gh", gh)
+        lines, failed = nr.apply_settings("acme/x", with_ruleset=False)
+        assert failed and any("NOT SET  fork PR workflows" in ln and "visibility" in ln for ln in lines)
+
+
+def test_settings_private_repo_skips_fork_approval(monkeypatch, nr):
+    gh, _ = _gh_settings(visibility="private")
+    monkeypatch.setattr(nr, "gh", gh)
+    lines, failed = nr.apply_settings("acme/x", with_ruleset=False)
+    assert gh.puts and not failed
+    assert not any("fork-pr-contributor-approval" in p for p in gh.puts)
+
+
+@pytest.mark.parametrize("policy,ok", [("all_external_contributors", True),
+                                       ("first_time_contributors", False)])
+def test_check_reports_fork_approval_on_public_repo(monkeypatch, nr, capsys, policy, ok):
+    def gh(*args, **_):
+        j = " ".join(args)
+        if j.startswith("api repos/acme/x --jq"):
+            return 0, "public	main	false"
+        if "rules/branches/main" in j:
+            return 0, _rules(checks=nr.CHECKS)
+        if "fork-pr-contributor-approval" in j:
+            return 0, policy
+        return 0, "HTTP/2.0 204" if "-i" in args else "true"
+    monkeypatch.setattr(nr, "gh", gh)
+    with pytest.raises(SystemExit):
+        nr.cmd_check(argparse.Namespace(repo="acme/x"))
+    out = capsys.readouterr().out
+    assert ("ok       fork PR workflows" in out) == ok
+    assert ("MISSING  fork PR workflows" in out) == (not ok)
 
 @pytest.mark.parametrize("got_tree,ok", [("t" * 40, True), ("u" * 40, False)])
 def test_pinned_create_checks_content_before_creating(monkeypatch, tmp_path, nr, got_tree, ok):
