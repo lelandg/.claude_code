@@ -215,9 +215,11 @@ later privileged workflow picks up. First find out what the repo's
 - **Do not approve; tell the owner:** `pull_request_target`, changed workflow
   triggers or `permissions:`, `curl | sh`, base64 or obfuscated code, network
   calls in tests, or a dependency named like a known package.
-- **Every new push** creates a new held run. Review only what changed since
-  the commit you approved (`gh api repos/<o>/<r>/compare/<old>...<new>`) and
-  apply the same rules.
+- **Every new push** creates a new held run. Review what changed since the
+  commit you approved, from a local fetch:
+  `git fetch origin pull/<N>/head && git diff --name-only <old> FETCH_HEAD`.
+  Do not use the compare API for this: it lists at most 300 files and does
+  not say when it cut the list. Then apply the same rules.
 - **Approving is the owner's call** unless he asked you to handle a specific
   PR. Report which group the run falls in and why. Held runs expire after
   30 days.
