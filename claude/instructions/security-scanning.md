@@ -205,8 +205,9 @@ later privileged workflow picks up. First find out what the repo's
 
 - **Approve after a glance:** the PR changes only docs, source, or tests, the
   repo's PR workflows are scanner-only, and `.github/` is untouched.
-- **Analyze first** (read the diff, run the `scan-source` skill on the fork
-  branch): any change to `.github/**` (workflows, `action.yml`, Dependabot
+- **Analyze first** (read the diff of the pinned SHA, below; check that SHA
+  out with `git worktree add <dir> <SHA>` and run the `scan-source` skill on
+  that tree, never on the fork branch, which can move): any change to `.github/**` (workflows, `action.yml`, Dependabot
   config); anything CI executes or installs (`package.json` scripts or
   dependencies, lockfiles, `requirements*.txt`, `pyproject.toml`, `setup.py`,
   `conftest.py`, `Makefile`, Dockerfile, build scripts, the pre-commit
