@@ -137,6 +137,7 @@ Any skill prefixed with `cl-` (e.g. `cl-project-init`) is a **sanitized example 
 │   ├── agent-config-sync/             # Report/reconcile agent-config drift between runtimes
 │   ├── ci-local/                      # Run a repo's GitHub Actions workflows locally (act + Docker)
 │   ├── council/                       # Review council: several reviewer models, one config file
+│   ├── deep-review/                   # Pre-PR multi-specialist review engine (context pack + verifier)
 │   ├── githooks/                      # Global git hooks: fail-closed secret gate + dep scans
 │   └── runbook/                       # Central runbook: one local page for every step
 │                                      #   waiting on you, across all repos (stdlib Python)
@@ -441,6 +442,12 @@ seating and any named councils.
 - Standard library only; runs from PowerShell or WSL.
 
 Guide: [`tools/council/README.md`](tools/council/README.md).
+
+### Deep pre-PR review (context pack + parallel specialists + cross-family verifier)
+
+`tools/deep-review/deep_review.py` is a sibling of `tools/council/` built to catch cross-file wiring, security, concurrency, and test issues locally before opening or un-drafting a PR. It builds a deterministic Context Pack (AST symbol & caller graph, reader/writer asymmetry check, static sweeps, base-branch learnings, and subsystem shards), dispatches focused specialists across model families, verifies candidates skeptically across families, and supports incremental `recheck` loops. Standard library only; runs from PowerShell or WSL.
+
+Guide: [`tools/deep-review/README.md`](tools/deep-review/README.md).
 
 ### Local CI — your workflow files, on your machine, before you push
 
