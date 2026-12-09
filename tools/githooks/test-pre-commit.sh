@@ -462,6 +462,14 @@ rm -f "$T/late.ts"
 printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
 expect "T70a forced re-scan, tree changed under it -> exit 3" "$rc" 3
 saw   "T70b ... and says the retry must be forced" "$out" "again with SNYK_CODE_FORCE=1"
+# The head moving is different: the older verdict is the old head's, and the
+# new head has none, so a plain retry scans. No forcing is asked for.
+printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) git -C "%s" commit -q --no-verify --allow-empty -m moved; exit 0 ;; esac\nexit 0\n' "$LOG" "$T" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+: > "$LOG"; out=$( SNYK_CODE_FORCE=1 prs ); rc=$?
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+expect "T70c forced re-scan, head moved under it -> exit 3" "$rc" 3
+saw   "T70d ... and says the head moved" "$out" "the head moved"
+case $out in *SNYK_CODE_FORCE=1*) fail "T70e the head moved, yet the message asks for a forced retry" ;; *) pass "T70e ... and does not ask for a forced retry" ;; esac
 # Snyk's exit 3 is "no supported files": not a clean scan, and never a pass.
 printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 3 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
 printf 'export const pr7 = 7\n' > "$T/pr7.ts"; g add pr7.ts; g commit -q --no-verify -m pr7

@@ -208,12 +208,16 @@ usage_inc "$ORG" code
 
 # The scan took a minute or two. If the head moved or the tree changed under
 # it, the result describes neither: save nothing.
-if [ "$(git rev-parse --verify -q 'HEAD^{commit}')" != "$HEAD_SHA" ] || [ -n "$(tree_differs)" ]; then
-  # An older verdict for this head (this was a forced re-scan) would answer a
-  # plain retry without scanning, so the retry has to be forced too.
+if [ "$(git rev-parse --verify -q 'HEAD^{commit}')" != "$HEAD_SHA" ]; then
+  # The saved verdict, if any, is the old head's: the new head starts fresh.
+  no_verdict "the head moved while Snyk Code ran (exit $rc); no verdict saved. Run it again"
+fi
+if [ -n "$(tree_differs)" ]; then
+  # Same head. An older verdict for it (this was a forced re-scan) would
+  # answer a plain retry without scanning, so the retry has to be forced too.
   _again="Run it again"
   [ -z "$SAVED" ] || _again="An older verdict ($SAVED) is still on file for this head, so run it again with SNYK_CODE_FORCE=1"
-  no_verdict "the head or the working tree changed while Snyk Code ran (exit $rc); no verdict saved. $_again"
+  no_verdict "the working tree changed while Snyk Code ran (exit $rc); no verdict saved. $_again"
 fi
 
 # stamp <pass|fail>: one line per head and threshold, newest 200 kept. The
