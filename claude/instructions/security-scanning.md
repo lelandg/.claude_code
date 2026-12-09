@@ -217,9 +217,12 @@ later privileged workflow picks up. First find out what the repo's
   calls in tests, or a dependency named like a known package.
 - **Every new push** creates a new held run. Review what changed since the
   commit you approved, from a local fetch:
-  `git fetch origin pull/<N>/head && git diff --name-only <old> FETCH_HEAD`.
-  Do not use the compare API for this: it lists at most 300 files and does
-  not say when it cut the list. Then apply the same rules.
+  `git fetch origin pull/<N>/head && git diff --no-renames --name-only <old> FETCH_HEAD`
+  (`--no-renames` lists both sides of a move, so a workflow moved out of
+  `.github/` still shows). Do not use the compare API for this: it lists at
+  most 300 files and does not say when it cut the list. If `<old>` is gone
+  (a force push), review the whole PR again as if it were new. Then apply
+  the same rules.
 - **Approving is the owner's call** unless he asked you to handle a specific
   PR. Report which group the run falls in and why. Held runs expire after
   30 days.
