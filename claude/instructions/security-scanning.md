@@ -223,6 +223,10 @@ later privileged workflow picks up. First find out what the repo's
   most 300 files and does not say when it cut the list. If `<old>` is gone
   (a force push), review the whole PR again as if it were new. Then apply
   the same rules.
+- **Approve only the run for the commit you reviewed.** Each held run
+  executes its own `head_sha`, and a run for an older push stays approvable.
+  Approve a run only when its `head_sha` equals the reviewed commit
+  (`git rev-parse FETCH_HEAD`), and never approve a run for another commit.
 - **Approving is the owner's call** unless he asked you to handle a specific
   PR. Report which group the run falls in and why. Held runs expire after
   30 days.
