@@ -3,6 +3,11 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.24.0] - 2026-12-09
+
+- `new-repo` now requires approval for every outside contributor's fork PR workflows on public repositories, and `check` reports it.
+- New guidance on when to approve, analyze, or refuse a held fork workflow run.
+
 ## [0.23.1] - 2026-12-08
 
 - `snyk-code-pr.sh` no longer says it took over a stale lock it could not remove; it names the directory to delete.
