@@ -185,3 +185,43 @@ day instead: fix it now when the change is contained, otherwise record the
 verdict — exploitable path or not, with the reasoning — in the PR body, or in
 an ignore-file entry carrying a reason and an expiry. Triage is not optional,
 and an untriaged SAST finding counts as real.
+
+### Fork pull requests: approving their workflow runs (Leland, 2026-12-09)
+
+Every public repo, and the Chameleon-Labs-LLC org default, requires approval
+before a fork PR's workflows run, for **all outside contributors**
+(`approval_policy=all_external_contributors`). "First-time contributors only"
+(GitHub's default) trusts anyone who once landed a typo fix. Private repos
+refuse the setting. A repo made public later needs it set:
+`new_repo.py check` reports it, and `create`/`adopt` set it.
+
+A held run shows as `action_required`. List them with
+`gh api "repos/<o>/<r>/actions/runs?status=action_required"`. Approving runs
+the **fork's** copy of the workflow on the **fork's** code, with no secrets
+and a read-only token. The risk is runner abuse and poisoned artifacts that a
+later privileged workflow picks up. First find out what the repo's
+`pull_request` workflows execute. `security.yml` only scans (npm runs with
+`--ignore-scripts`). A repo with a `tests.yml`/`ci.yml` runs the PR's code.
+
+- **Approve after a glance:** the PR changes only docs, source, or tests, the
+  repo's PR workflows are scanner-only, and `.github/` is untouched.
+- **Analyze first** (read the diff, run the `scan-source` skill on the fork
+  branch): any change to `.github/**` (workflows, `action.yml`, Dependabot
+  config); anything CI executes or installs (`package.json` scripts or
+  dependencies, lockfiles, `requirements*.txt`, `pyproject.toml`, `setup.py`,
+  `conftest.py`, `Makefile`, Dockerfile, build scripts, the pre-commit
+  config); test files in a repo whose CI runs tests; a new dependency,
+  binary, or minified file.
+- **Do not approve; tell Leland:** `pull_request_target`, changed workflow
+  triggers or `permissions:`, `curl | sh`, base64 or obfuscated code, network
+  calls in tests, or a dependency named like a known package.
+- **Every new push** creates a new held run. Review only what changed since
+  the commit you approved (`gh api repos/<o>/<r>/compare/<old>...<new>`) and
+  apply the same rules.
+- **Approving is Leland's call** unless he asked you to handle a specific
+  PR. Report which group the run falls in and why. Held runs expire after
+  30 days.
+- **CodeRabbit is not the gate.** It is advisory, it reviews code quality
+  rather than intent, and the attacker writes the text it reads. Treat a
+  finding as a reason to look closer. A clean review clears nothing.
+  GitGuardian checks secrets only.
