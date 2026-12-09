@@ -215,20 +215,21 @@ later privileged workflow picks up. First find out what the repo's
 - **Do not approve; tell the owner:** `pull_request_target`, changed workflow
   triggers or `permissions:`, `curl | sh`, base64 or obfuscated code, network
   calls in tests, or a dependency named like a known package.
-- **Every new push** creates a new held run. Review what changed since the
-  commit you approved, from a local fetch:
-  `git fetch origin pull/<N>/head && git diff --no-renames --name-only <old> FETCH_HEAD`
+- **Pin the commit first, once.** Fetch the PR head from the remote that
+  hosts the PR (the base repository: `upstream` in a fork checkout), one time,
+  and record its SHA: `git fetch <base-remote> pull/<N>/head && git rev-parse
+  FETCH_HEAD`. Review that SHA and nothing else. Never fetch again during the
+  same review.
+- **Every new push** creates a new held run. List what changed since the
+  commit you approved: `git diff --no-renames --name-only <old> <SHA>`
   (`--no-renames` lists both sides of a move, so a workflow moved out of
   `.github/` still shows). Do not use the compare API for this: it lists at
   most 300 files and does not say when it cut the list. If `<old>` is gone
-  (a force push), review the whole PR again as if it were new. Then apply
-  the same rules.
-- **Approve only the run for the commit you reviewed.** Each held run
-  executes its own `head_sha`, and a run for an older push stays approvable.
-  Before any review, first or later, fetch the head and record its SHA:
-  `git fetch origin pull/<N>/head && git rev-parse FETCH_HEAD`. Review that
-  commit, approve a run only when its `head_sha` equals the recorded SHA,
-  and never approve a run for another commit.
+  (a force push), review the whole PR again as if it were new.
+- **Approve only the run for the pinned SHA.** Each held run executes its own
+  `head_sha`, and a run for an older push stays approvable. Approve a run
+  only when its `head_sha` equals the recorded SHA, never one for another
+  commit.
 - **Approving is the owner's call** unless he asked you to handle a specific
   PR. Report which group the run falls in and why. Held runs expire after
   30 days.
