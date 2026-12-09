@@ -210,7 +210,10 @@ usage_inc "$ORG" code
 # it, the result describes neither: save nothing.
 if [ "$(git rev-parse --verify -q 'HEAD^{commit}')" != "$HEAD_SHA" ]; then
   # The saved verdict, if any, is the old head's: the new head starts fresh.
-  no_verdict "the head moved while Snyk Code ran (exit $rc); no verdict saved. Run it again"
+  # Not no_verdict: its "on this head" line would name the wrong head.
+  log "the head moved while Snyk Code ran (exit $rc); no verdict saved. Run it again"
+  [ "$SAVED" != fail ] || log "the earlier finding still stands for $HEAD_SHA, the head the scan started on"
+  exit 3
 fi
 if [ -n "$(tree_differs)" ]; then
   # Same head. An older verdict for it (this was a forced re-scan) would

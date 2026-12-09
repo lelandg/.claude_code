@@ -470,6 +470,16 @@ printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x 
 expect "T70c forced re-scan, head moved under it -> exit 3" "$rc" 3
 saw   "T70d ... and says the head moved" "$out" "the head moved"
 case $out in *SNYK_CODE_FORCE=1*) fail "T70e the head moved, yet the message asks for a forced retry" ;; *) pass "T70e ... and does not ask for a forced retry" ;; esac
+# A saved finding belongs to the head the scan started on, not the new one.
+printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 1 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+: > "$LOG"; out=$(prs); rc=$?
+expect "T70f setup: this head has a saved finding" "$rc" 1
+printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) git -C "%s" commit -q --no-verify --allow-empty -m moved2; exit 0 ;; esac\nexit 0\n' "$LOG" "$T" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+: > "$LOG"; out=$( SNYK_CODE_FORCE=1 prs ); rc=$?
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
+expect "T70g forced re-scan of a head with a finding, head moved -> exit 3" "$rc" 3
+saw   "T70h ... and names the head the finding belongs to" "$out" "the head the scan started on"
+case $out in *"on this head still stands"*) fail "T70i the finding is pinned on the new head" ;; *) pass "T70i ... and does not pin the finding on the new head" ;; esac
 # Snyk's exit 3 is "no supported files": not a clean scan, and never a pass.
 printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$1" in code) exit 3 ;; esac\nexit 0\n' "$LOG" > "$STUB/snyk"; chmod +x "$STUB/snyk"
 printf 'export const pr7 = 7\n' > "$T/pr7.ts"; g add pr7.ts; g commit -q --no-verify -m pr7
