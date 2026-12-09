@@ -340,6 +340,14 @@ def test_settings_public_repo_requires_approval_for_all_outside_contributors(mon
     assert failed and any("NOT SET  fork PR workflows" in ln for ln in lines)
 
 
+def test_settings_unreadable_visibility_fails_closed(monkeypatch, nr):
+    for vis in ("", "HTTP 502: Bad Gateway"):
+        gh, _ = _gh_settings(visibility=vis)
+        monkeypatch.setattr(nr, "gh", gh)
+        lines, failed = nr.apply_settings("acme/x", with_ruleset=False)
+        assert failed and any("NOT SET  fork PR workflows" in ln and "visibility" in ln for ln in lines)
+
+
 def test_settings_private_repo_skips_fork_approval(monkeypatch, nr):
     gh, _ = _gh_settings(visibility="private")
     monkeypatch.setattr(nr, "gh", gh)

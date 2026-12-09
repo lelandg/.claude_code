@@ -152,11 +152,15 @@ def apply_settings(repo: str, with_ruleset: bool):
     # approves them, for every outside contributor: "first-time contributors only"
     # (GitHub's default) trusts anyone who once landed a typo fix. Private
     # repositories refuse the setting (forks of them do not run workflows).
+    # Fail closed: a visibility that cannot be read is NOT SET, never a silent skip.
+    label = "fork PR workflows need approval (all outside contributors)"
     c, vis = gh("api", f"repos/{repo}", "--jq", ".visibility")
-    if c == 0 and vis.strip() == "public":
+    if c != 0 or vis.strip() not in ("public", "private", "internal"):
+        step(label, 1, vis, soft=f"could not read the repository's visibility ({vis.strip()[:80] or c})")
+    elif vis.strip() == "public":
         c, t = gh("api", "-X", "PUT", f"repos/{repo}/actions/permissions/fork-pr-contributor-approval",
                   "-f", f"approval_policy={FORK_APPROVAL}")
-        step("fork PR workflows need approval (all outside contributors)", c, t)
+        step(label, c, t)
     c, t = gh("label", "create", "no-ai-review", "-R", repo, "-c", "ededed", "--force",
               "-d", "Skip all automated AI code review on this PR")
     step("label no-ai-review", c, t, required=False)

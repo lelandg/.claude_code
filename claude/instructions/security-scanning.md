@@ -186,9 +186,9 @@ verdict — exploitable path or not, with the reasoning — in the PR body, or i
 an ignore-file entry carrying a reason and an expiry. Triage is not optional,
 and an untriaged SAST finding counts as real.
 
-### Fork pull requests: approving their workflow runs (Leland, 2026-12-09)
+### Fork pull requests: approving their workflow runs (2026-12-09)
 
-Every public repo, and the Chameleon-Labs-LLC org default, requires approval
+Every public repo, and each organization's default, requires approval
 before a fork PR's workflows run, for **all outside contributors**
 (`approval_policy=all_external_contributors`). "First-time contributors only"
 (GitHub's default) trusts anyone who once landed a typo fix. Private repos
@@ -212,13 +212,13 @@ later privileged workflow picks up. First find out what the repo's
   `conftest.py`, `Makefile`, Dockerfile, build scripts, the pre-commit
   config); test files in a repo whose CI runs tests; a new dependency,
   binary, or minified file.
-- **Do not approve; tell Leland:** `pull_request_target`, changed workflow
+- **Do not approve; tell the owner:** `pull_request_target`, changed workflow
   triggers or `permissions:`, `curl | sh`, base64 or obfuscated code, network
   calls in tests, or a dependency named like a known package.
 - **Every new push** creates a new held run. Review only what changed since
   the commit you approved (`gh api repos/<o>/<r>/compare/<old>...<new>`) and
   apply the same rules.
-- **Approving is Leland's call** unless he asked you to handle a specific
+- **Approving is the owner's call** unless he asked you to handle a specific
   PR. Report which group the run falls in and why. Held runs expire after
   30 days.
 - **CodeRabbit is not the gate.** It is advisory, it reviews code quality
