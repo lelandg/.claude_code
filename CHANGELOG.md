@@ -3,6 +3,10 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.24.1] - 2026-12-09
+
+- `snyk-code-pr.sh` tells a moved head apart from a changed working tree, and asks for a forced retry only when one is needed.
+
 ## [0.24.0] - 2026-12-09
 
 - `new-repo` now requires approval for every outside contributor's fork PR workflows on public repositories, and `check` reports it.
