@@ -10,6 +10,7 @@ import pytest
 from conftest import recheck_reply
 
 import context_pack
+import deep_review
 import drivers
 import synthesis
 from drivers import Config, Member
@@ -610,3 +611,26 @@ def test_prior_coverage_gaps_count_dry_run_and_empty_specialists():
     dry = {"specialists": [{"task_id": "security", "status": "dry-run"}], "change": {}}
     assert any("dry-run" in g for g in synthesis.prior_coverage_gaps(dry))
     assert synthesis.prior_coverage_gaps({"specialists": [], "change": {}}) == ["no specialist reviewed this change"]
+
+
+@pytest.mark.parametrize("text", ["esc \x1b[31m red", "form\x0cfeed", "nul\x00byte", "del\x7f", "two\nlines", 'quote " and \\ slash', "tab\there"])
+def test_toml_str_round_trips_every_character(text: str):
+    import tomllib
+
+    assert tomllib.loads(f"v = {deep_review._toml_str(text)}")["v"] == text
+
+
+def test_harvest_keeps_learnings_file_valid_with_control_characters(tmp_path: Path):
+    import tomllib
+
+    repo = tmp_path / "repo"
+    target = repo / deep_review.LEARNINGS_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        'schema_version = 1\n\n[[learnings]]\nid = "L1"\npaths = []\nsummary = "keep\\u001Bthis\\nexact"\n',
+        encoding="utf-8",
+    )
+    res = deep_review.harvest_learnings(repo, apply=True)
+    data = tomllib.loads(target.read_text(encoding="utf-8"))
+    assert data["learnings"][0]["summary"] == "keep\x1bthis\nexact"
+    assert res["total"] == 1

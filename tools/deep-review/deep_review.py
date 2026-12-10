@@ -488,9 +488,24 @@ def run_recheck(
 # Harvest learnings
 # --------------------------------------------------------------------------
 
+_TOML_ESCAPES = {"\\": "\\\\", '"': '\\"', "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r"}
+
+
 def _toml_str(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", "")
-    return f'"{escaped}"'
+    """A TOML basic string that parses back to exactly `value`.
+
+    TOML forbids raw control characters (U+0000-U+001F except tab, and U+007F)
+    in basic strings: one of them makes the whole file unparseable.
+    """
+    out = []
+    for ch in value:
+        if ch in _TOML_ESCAPES:
+            out.append(_TOML_ESCAPES[ch])
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append(f"\\u{ord(ch):04X}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
 
 
 CODERABBIT_LOGIN = "coderabbitai[bot]"
@@ -623,6 +638,21 @@ def harvest_learnings(
             lines.append(f"source = {_toml_str(str(e['source']))}")
         lines.append("")
     toml_text = "\n".join(lines)
+
+    # Never write a file the reader cannot load: an invalid learnings file
+    # makes the context pack drop every learning, not just the new ones.
+    try:
+        reparsed = tomllib.loads(toml_text).get("learnings", [])
+    except tomllib.TOMLDecodeError as exc:
+        raise DeepReviewError(f"generated {LEARNINGS_PATH} is not valid TOML: {exc}") from exc
+    expected = []
+    for e in existing:
+        item = {"id": str(e["id"]), "paths": [str(p) for p in e["paths"]], "summary": str(e["summary"])}
+        if e.get("source"):
+            item["source"] = str(e["source"])
+        expected.append(item)
+    if reparsed != expected:
+        raise DeepReviewError(f"generated {LEARNINGS_PATH} does not round-trip its learnings; nothing written")
 
     if apply:
         target.parent.mkdir(parents=True, exist_ok=True)
