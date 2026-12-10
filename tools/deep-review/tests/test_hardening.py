@@ -604,3 +604,9 @@ def test_user_council_config_is_not_copied_into_reviewer_material(tmp_path: Path
     shared.mkdir()
     drivers.rule_files(r, shared, "HEAD")
     assert not (shared / "rules" / "council.toml").exists()
+
+
+def test_prior_coverage_gaps_count_dry_run_and_empty_specialists():
+    dry = {"specialists": [{"task_id": "security", "status": "dry-run"}], "change": {}}
+    assert any("dry-run" in g for g in synthesis.prior_coverage_gaps(dry))
+    assert synthesis.prior_coverage_gaps({"specialists": [], "change": {}}) == ["no specialist reviewed this change"]

@@ -311,6 +311,10 @@ def run_recheck(
 
     prev_summary = json.loads(prev_summary_path.read_text(encoding="utf-8"))
     prev_merged = json.loads(prev_findings_path.read_text(encoding="utf-8"))
+    if prev_summary.get("readiness") == "DRY_RUN":
+        raise DeepReviewError(
+            f"{prev_dir} is a dry run: no reviewer saw the change. Run the full review, then recheck against that run"
+        )
     prev_change = prev_summary["change"]
     prev_head = prev_change["head_sha"]
     base_ref = prev_change["base"]

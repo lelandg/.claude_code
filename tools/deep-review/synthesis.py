@@ -258,11 +258,15 @@ def prior_coverage_gaps(prev_summary: dict) -> list[str]:
     recover this coverage; only a full rerun can.
     """
     specialists = prev_summary.get("specialists") or []
+    # Anything but a completed review is missing coverage: failed, dry-run, skipped.
     gaps = [
-        f"{r.get('task_id', r.get('member', '?'))}: specialist failed ({r.get('detail') or 'no detail'})"
+        f"{r.get('task_id', r.get('member', '?'))}: specialist {r.get('status') or 'did not run'}"
+        f" ({r.get('detail') or 'no detail'})"
         for r in specialists
-        if r.get("status") == "failed"
+        if r.get("status") != "ok"
     ]
+    if not specialists:
+        gaps.append("no specialist reviewed this change")
     return gaps + coverage_gaps(specialists, prev_summary.get("change"))
 
 

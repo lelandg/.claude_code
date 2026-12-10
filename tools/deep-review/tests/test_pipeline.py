@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from conftest import FakeRunner, git_sh, init_test_repo, recheck_reply, specialist_reply, verifier_reply
 
 import deep_review
@@ -390,3 +392,19 @@ def test_doctor_exits_zero(cfg_file: Path, capsys):
     captured = capsys.readouterr().out
     assert "Configured members:" in captured
     assert "Profile specialist counts" in captured
+
+
+def test_recheck_refuses_a_dry_run_predecessor(tmp_path: Path, cfg_file: Path):
+    r, _head = _make_sample_repo(tmp_path)
+    cfg = drivers.load_config(cfg_file)
+    avail = {"codex": "codex", "agy": "agy", "claude": "claude", "copilot": "copilot"}
+    out = tmp_path / "dry"
+    data = deep_review.run_review(
+        cfg, r, "base", "HEAD", out, profile="auto", dry_run=True, static_sweep=False, available_override=avail
+    )
+    assert data["readiness"] == "DRY_RUN"
+    (r / "app" / "extra.py").write_text("y = 2\n", encoding="utf-8")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "more")
+    with pytest.raises(drivers.DeepReviewError, match="dry run"):
+        deep_review.run_recheck(cfg, out, r, "HEAD", tmp_path / "rc", available_override=avail)
