@@ -288,7 +288,7 @@ def render_summary_md(run_data: dict) -> str:
     gaps = coverage_gaps(run_data["specialists"], c)
     if gaps:
         lines += ["> **Not reviewed:** this material was not covered, so the review cannot claim it:"]
-        lines += [f"> - {g}" for g in gaps[:30]]
+        lines += [f"> - {g}" for g in gaps]
         lines += [""]
     if meta.get("asymmetries_count"):
         lines += [

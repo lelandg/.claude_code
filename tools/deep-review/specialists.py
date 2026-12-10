@@ -321,7 +321,7 @@ def build_prompt(
     if skipped:
         swapped += (
             " These tracked files could not be exported to the snapshot (unsafe or colliding names): "
-            + ", ".join(skipped[:20])
+            + ", ".join(skipped)
             + ". Inspect them via the diff where it covers them, and list any you could not check in not_reviewed."
         )
 

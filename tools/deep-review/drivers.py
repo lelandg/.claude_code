@@ -923,17 +923,27 @@ def parse_answer(text: str, required_key: str = "verdict") -> dict | None:
     body = re.sub(r"^\s*```(?:json)?", "", text).lstrip()
     if body.startswith("["):
         return None
+    # Walk top-level JSON values only. A whole array is decoded and skipped,
+    # so an object nested in one ("prose... [0, {...}, 0]") never counts as
+    # the answer; an object next to a "[" or "," is an array element and
+    # rejects the reply.
     found, pos = None, 0
+    opener = re.compile(r"[\[{]")
     while True:
-        start = text.find("{", pos)
-        if start == -1:
+        m = opener.search(text, pos)
+        if m is None:
             break
+        start = m.start()
         try:
             obj, end = decoder.raw_decode(text, start)
         except (ValueError, RecursionError):
-            return None
+            if text[start] == "{":
+                return None
+            pos = start + 1  # a "[" in prose, not JSON
+            continue
         if isinstance(obj, dict) and required_key in obj:
-            if text[:start].rstrip().endswith("[") or text[end:].lstrip().startswith("]"):
+            before, after = text[:start].rstrip(), text[end:].lstrip()
+            if before.endswith(("[", ",")) or after.startswith(("]", ",")):
                 return None
             found = obj
         pos = end

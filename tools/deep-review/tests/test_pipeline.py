@@ -78,7 +78,7 @@ def test_deduplication_merges_overlapping_findings():
     assert len(cands[0]["reported_by"]) == 2
 
 
-def test_full_pipeline_security_profile_verify_and_recheck(tmp_path: Path, cfg_file: Path):
+def test_full_pipeline_security_profile_verify_and_recheck(tmp_path: Path, cfg_file: Path, monkeypatch):
     r, head = _make_sample_repo(tmp_path, security_change=True)
     cfg = drivers.load_config(cfg_file)
     out = tmp_path / "run1"
@@ -185,6 +185,24 @@ def test_full_pipeline_security_profile_verify_and_recheck(tmp_path: Path, cfg_f
     )
     assert all(rv["status"] == "failed" for rv in rc_skip_data["reviewers"])
     assert all("F1" in rv["detail"] for rv in rc_skip_data["reviewers"])
+    assert rc_data["snapshot_skipped"] == []
+
+    # A file the snapshot could not export blocks a clean recheck, whatever the replies say.
+    real_snapshot = deep_review.snapshot
+
+    def snapshot_with_skip(repo, change, shared, also_since=None):
+        tree, touched = real_snapshot(repo, change, shared, also_since=also_since)
+        change["snapshot_skipped"] = ["app/odd:name.py"]
+        return tree, touched
+
+    monkeypatch.setattr(deep_review, "snapshot", snapshot_with_skip)
+    rc3 = tmp_path / "recheck3"
+    rc_skipped = deep_review.run_recheck(
+        cfg, out, r, "HEAD", rc3, runner=FakeRunner(rc_handler), available_override=avail
+    )
+    assert rc_skipped["snapshot_skipped"] == ["app/odd:name.py"]
+    summary = (rc3 / "recheck-summary.md").read_text(encoding="utf-8")
+    assert "Incomplete" in summary and "app/odd:name.py" in summary
 
 
 def test_partial_failure_returns_exit_10_and_fallback_works(tmp_path: Path, cfg_file: Path):

@@ -549,3 +549,28 @@ def test_context_pack_writes_survive_non_utf8_paths(tmp_path: Path):
     meta = context_pack.generate_context_pack(tmp_path, tree, change, shared, enable_static=False)
     assert (shared / "context-pack" / "overview.md").is_file()
     assert meta["changed_files"]
+
+
+# -- CodeRabbit follow-ups on PR #48 round two -----------------------------------------
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        'Here is my answer: [0, {"verdict": "clean", "findings": []}, 0]',
+        'Done.\n[{"verdict": "clean", "findings": []}]',
+        'Notes [a] then [1, {"verdict": "clean", "findings": []}]',
+    ],
+)
+def test_parse_answer_rejects_object_nested_in_array(reply: str):
+    assert drivers.parse_answer(reply) is None
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '```json\n{"verdict": "clean", "findings": []}\n```',
+        'See [the notes] above.\n{"verdict": "clean", "findings": []}',
+    ],
+)
+def test_parse_answer_keeps_standalone_object(reply: str):
+    assert drivers.parse_answer(reply) == {"verdict": "clean", "findings": []}

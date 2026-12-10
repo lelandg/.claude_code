@@ -428,6 +428,9 @@ def run_recheck(
         "head_sha": head_sha,
         "context_pack": meta,
         "reviewers": results,
+        # Files the snapshot could not export: no reviewer saw them, so a
+        # recheck with any of these cannot pass, whatever the replies say.
+        "snapshot_skipped": list(change.get("snapshot_skipped") or []),
     }
     md_lines = [
         f"# Deep Review Recheck: `{prev_head[:12]}..{head_sha[:12]}`",
@@ -437,6 +440,12 @@ def run_recheck(
         "| Reviewer | Model | Status | Verdict | New Findings |",
         "|---|---|---|---|---|",
     ]
+    if recheck_data["snapshot_skipped"]:
+        md_lines[2:2] = [
+            "> **Incomplete:** these tracked files could not be exported to the snapshot, so no reviewer saw them:",
+            *[f"> - {p}" for p in recheck_data["snapshot_skipped"]],
+            "",
+        ]
     for r in results:
         if r["status"] == "dry-run":
             md_lines.append(f"| {r['member']} | {r['model']} | dry-run | | |")
@@ -781,7 +790,7 @@ def main(argv: list[str] | None = None, runner=execute) -> int:
                 for r in rc_data["reviewers"]:
                     print(f"{r['member']}: {' '.join(r['argv'])}")
                 return EXIT_OK
-            if any(r["status"] == "failed" for r in rc_data["reviewers"]):
+            if any(r["status"] == "failed" for r in rc_data["reviewers"]) or rc_data["snapshot_skipped"]:
                 return EXIT_MEMBER_FAILED
             if args.fail_on_findings:
                 for r in rc_data["reviewers"]:
