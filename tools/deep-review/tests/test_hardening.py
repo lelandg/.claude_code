@@ -434,3 +434,118 @@ def test_security_second_pass_uses_another_available_cli(cfg_file: Path):
     tasks = specialists.plan_specialists(cfg, "security", [], avail)
     sec = [t for t in tasks if t.role == "security"]
     assert [t.member.cli for t in sec] == ["codex", "copilot"]
+
+
+# -- CodeRabbit round two on PR #48 (major findings) ----------------------------------
+
+def test_git_ignores_an_inherited_git_dir(tmp_path: Path, monkeypatch):
+    from conftest import init_test_repo
+
+    target = init_test_repo(tmp_path, "target")
+    other = init_test_repo(tmp_path, "other")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert "GIT_DIR" not in drivers.git_env()
+    top = drivers.git(target, "rev-parse", "--show-toplevel").strip()
+    assert Path(top).resolve() == target.resolve()
+
+
+def test_collect_change_paths_survive_diff_noprefix(tmp_path: Path):
+    from conftest import git_sh, init_test_repo
+
+    r = init_test_repo(tmp_path)
+    (r / "base.txt").write_text("x\n", encoding="utf-8")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "base")
+    git_sh(r, "branch", "base")
+    (r / "a").mkdir()
+    (r / "a" / "main.py").write_text("x = 1\n", encoding="utf-8")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "add")
+    git_sh(r, "config", "diff.noprefix", "true")
+    out = tmp_path / "o"
+    out.mkdir()
+    drivers.collect_change(r, "base", "HEAD", out)
+    files = context_pack.parse_unified_diff((out / "change.diff").read_text(encoding="utf-8"))
+    assert [f.path for f in files] == ["a/main.py"]
+
+
+def test_export_refuses_a_truncated_blob(tmp_path: Path, monkeypatch):
+    import io
+
+    class FakeProc:
+        def __init__(self, *a, **k):
+            self.stdin = io.BytesIO()
+            self.stdout = io.BytesIO(b"abc123 blob 100\n0123456789")  # 10 of 100 bytes
+
+        def wait(self):
+            return 128
+
+    monkeypatch.setattr(drivers, "_ls_tree", lambda *a, **k: [("100644", "abc123", b"f.txt")])
+    monkeypatch.setattr(drivers.subprocess, "Popen", FakeProc)
+    with pytest.raises(drivers.DeepReviewError, match="truncated"):
+        drivers._export(tmp_path, "deadbeef" * 5, [], tmp_path / "dest")
+    assert not (tmp_path / "dest" / "f.txt").exists()
+
+
+def test_recheck_snapshot_keeps_head_copy_of_autoloaded_file_the_delta_reverted(tmp_path: Path):
+    from conftest import git_sh, init_test_repo
+
+    r = init_test_repo(tmp_path)
+    (r / "AGENTS.md").write_text("v1\n", encoding="utf-8")
+    (r / "app.py").write_text("x = 1\n", encoding="utf-8")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "base")
+    git_sh(r, "checkout", "-q", "-b", "feature")
+    (r / "AGENTS.md").write_text("v2\n", encoding="utf-8")
+    (r / "app.py").write_text("x = 2\n", encoding="utf-8")
+    git_sh(r, "commit", "-q", "-am", "feature")
+    prev_head = git_sh(r, "rev-parse", "HEAD").strip()
+    (r / "AGENTS.md").write_text("v1\n", encoding="utf-8")  # the fix reverts AGENTS.md
+    git_sh(r, "commit", "-q", "-am", "fix")
+    git_sh(r, "checkout", "-q", "main")
+    (r / "AGENTS.md").write_text("v0 base tip moved on\n", encoding="utf-8")
+    git_sh(r, "commit", "-q", "-am", "base moves")
+    git_sh(r, "checkout", "-q", "feature")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    change = drivers.collect_change(r, "main", "HEAD", shared, allow_empty=True)
+    tree, touched = drivers.snapshot(r, change, shared, also_since=prev_head)
+    assert "AGENTS.md" in touched
+    assert (shared / "changed-autoloaded" / "AGENTS.md").read_text(encoding="utf-8") == "v1\n"
+    assert (tree / "AGENTS.md").read_text(encoding="utf-8") == "v0 base tip moved on\n"
+
+
+def test_verifier_decisions_on_unassigned_ids_are_dropped():
+    verified = [{"id": "C1", "decision": "confirmed"}, {"id": "C2", "decision": "rejected"}]
+    kept, stray = synthesis.keep_assigned_decisions(verified, [{"id": "C1"}])
+    assert [v["id"] for v in kept] == ["C1"]
+    assert stray == ["C2"]
+
+
+def test_distinct_verifier_groups_get_distinct_job_ids(cfg_file: Path):
+    cfg = drivers.load_config(cfg_file)
+    avail = {"codex": "codex", "agy": "agy", "claude": "claude", "copilot": None}
+    cands = [{"id": "C1", "source_clis": ["codex", "agy"]}, {"id": "C2", "source_clis": ["claude"]}]
+    jobs = synthesis.plan_verifiers(cfg, cands, avail)
+    ids = [jid for jid, _m, _items in jobs]
+    assert len(jobs) == 2 and len(set(ids)) == 2
+
+
+def test_context_pack_writes_survive_non_utf8_paths(tmp_path: Path):
+    shared = tmp_path / "shared"
+    tree = tmp_path / "tree"
+    shared.mkdir()
+    tree.mkdir()
+    diff = (
+        'diff --git "a/bad\\377.txt" "b/bad\\377.txt"\n'
+        "new file mode 100644\n"
+        "--- /dev/null\n"
+        '+++ "b/bad\\377.txt"\n'
+        "@@ -0,0 +1 @@\n"
+        "+hello\n"
+    )
+    (shared / "change.diff").write_text(diff, encoding="utf-8")
+    change = {"base_tip": "0" * 40, "head_sha": "1" * 40}
+    meta = context_pack.generate_context_pack(tmp_path, tree, change, shared, enable_static=False)
+    assert (shared / "context-pack" / "overview.md").is_file()
+    assert meta["changed_files"]

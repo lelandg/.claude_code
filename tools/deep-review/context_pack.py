@@ -1034,7 +1034,7 @@ def build_shards(
         sid = f"shard-{idx}"
         rel = f"context-pack/shards/{sid}.diff"
         diff_content = "".join(cf.raw_diff for cf in bucket)
-        (shards_dir / f"{sid}.diff").write_text(diff_content, encoding="utf-8", newline="\n")
+        (shards_dir / f"{sid}.diff").write_text(diff_content, encoding="utf-8", errors="backslashreplace", newline="\n")
         shards.append(
             Shard(
                 shard_id=sid,
@@ -1089,7 +1089,7 @@ def generate_context_pack(
         ov_lines += ["", "## Shards"]
         for sh in shards:
             ov_lines.append(f"- `{sh.shard_id}` ({sh.changed_lines} lines, `{sh.diff_relpath}`): " + ", ".join(f"`{f}`" for f in sh.files))
-    (pack_dir / "overview.md").write_text("\n".join(ov_lines) + "\n", encoding="utf-8", newline="\n")
+    (pack_dir / "overview.md").write_text("\n".join(ov_lines) + "\n", encoding="utf-8", errors="backslashreplace", newline="\n")
 
     # 2. wiring-graph.md
     wg_lines = ["# Cross-File Wiring & Asymmetry Graph", ""]
@@ -1114,7 +1114,7 @@ def generate_context_pack(
         wg_lines += ["## Paired Test Files", ""]
         for src, tests in wiring["paired_tests"].items():
             wg_lines.append(f"- `{src}` -> " + ", ".join(f"`{t}`" for t in tests))
-    (pack_dir / "wiring-graph.md").write_text("\n".join(wg_lines) + "\n", encoding="utf-8", newline="\n")
+    (pack_dir / "wiring-graph.md").write_text("\n".join(wg_lines) + "\n", encoding="utf-8", errors="backslashreplace", newline="\n")
 
     # 3. static-analysis.md
     st_lines = ["# Static Analysis Sweep", ""]
@@ -1127,7 +1127,7 @@ def generate_context_pack(
         st_lines += ["", "## Diagnostics"]
         for d in static_report["diagnostics"]:
             st_lines.append(f"- `[{d['tool']}:{d['code']}]` `{d['file']}:{d['line']}` — {d['message']}")
-    (pack_dir / "static-analysis.md").write_text("\n".join(st_lines) + "\n", encoding="utf-8", newline="\n")
+    (pack_dir / "static-analysis.md").write_text("\n".join(st_lines) + "\n", encoding="utf-8", errors="backslashreplace", newline="\n")
 
     # 4. learnings.md
     lr_lines = ["# Path-Scoped Repository Learnings", ""]
@@ -1137,7 +1137,7 @@ def generate_context_pack(
             lr_lines.append(f"- **{lr['id']}** ({', '.join(lr['matched_files'])}){src}: {lr['summary']}")
     else:
         lr_lines.append("No base-branch learnings matched the changed files.")
-    (pack_dir / "learnings.md").write_text("\n".join(lr_lines) + "\n", encoding="utf-8", newline="\n")
+    (pack_dir / "learnings.md").write_text("\n".join(lr_lines) + "\n", encoding="utf-8", errors="backslashreplace", newline="\n")
 
     meta = {
         "profile": profile,

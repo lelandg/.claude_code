@@ -62,6 +62,7 @@ from specialists import (  # noqa: E402
 from synthesis import (  # noqa: E402
     compute_readiness,
     deduplicate_findings,
+    keep_assigned_decisions,
     merge_verification,
     plan_verifiers,
     render_claude_fix_prompt,
@@ -82,7 +83,7 @@ def _run_job(job: Job, judge_fn, head_sha: str, runner=execute) -> dict:
         job.out.mkdir(parents=True, exist_ok=True)
         inv = DRIVERS[m.cli](job)
         (job.out / "cmd.txt").write_text(" ".join(shown_argv(inv.argv, job.prompt)) + "\n", encoding="utf-8")
-        (job.out / "prompt.md").write_text(job.prompt, encoding="utf-8", newline="\n")
+        (job.out / "prompt.md").write_text(job.prompt, encoding="utf-8", errors="backslashreplace", newline="\n")
         code, text, err = runner(inv, m.timeout)
         if inv.result_file is not None:
             text = inv.result_file.read_text(encoding="utf-8", errors="replace") if inv.result_file.is_file() else ""
@@ -192,7 +193,7 @@ def run_review(
     if dry_run:
         for t, job in spec_jobs:
             job.out.mkdir(parents=True, exist_ok=True)
-            (job.out / "prompt.md").write_text(job.prompt, encoding="utf-8", newline="\n")
+            (job.out / "prompt.md").write_text(job.prompt, encoding="utf-8", errors="backslashreplace", newline="\n")
             argv = shown_argv(DRIVERS[t.member.cli](job).argv, job.prompt)
             specialist_results.append(
                 {
@@ -253,10 +254,15 @@ def run_review(
 
         with ThreadPoolExecutor(max_workers=max(1, len(v_jobs))) as pool:
             v_raw = list(pool.map(lambda triple: _run_job(triple[1], judge_verifier, change["head_sha"], runner), v_jobs))
-        for (vid, _job, _items), res in zip(v_jobs, v_raw):
+        for (vid, _job, items), res in zip(v_jobs, v_raw):
             ans = res.pop("answer") or {}
             res["verifier_id"] = vid
-            res["verified"] = ans.get("verified") if res["status"] == "ok" else None
+            verified = ans.get("verified") if res["status"] == "ok" else None
+            if verified is not None:
+                verified, stray = keep_assigned_decisions(verified, items)
+                if stray:
+                    res["ignored_ids"] = stray
+            res["verified"] = verified
             res["summary"] = str(ans.get("summary", "")) if res["status"] == "ok" else ""
             verifier_results.append(res)
 
@@ -323,7 +329,7 @@ def run_recheck(
         raise DeepReviewError(f"no diff between {prev_head[:12]} and {head_sha[:12]}")
 
     rules = rule_files(target_repo, out, change["base_tip"])
-    tree, touched = snapshot(target_repo, change, out)
+    tree, touched = snapshot(target_repo, change, out, also_since=prev_head)
     change["autoloaded_files_changed"] = touched
     meta = generate_context_pack(
         target_repo,
@@ -387,7 +393,7 @@ def run_recheck(
     if dry_run:
         for job in jobs:
             job.out.mkdir(parents=True, exist_ok=True)
-            (job.out / "prompt.md").write_text(job.prompt, encoding="utf-8", newline="\n")
+            (job.out / "prompt.md").write_text(job.prompt, encoding="utf-8", errors="backslashreplace", newline="\n")
             results.append(
                 {
                     "member": job.member.name,

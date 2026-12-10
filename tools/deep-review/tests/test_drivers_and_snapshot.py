@@ -77,6 +77,7 @@ def test_symlink_exported_as_text_not_followed(tmp_path: Path):
     import subprocess
     p = subprocess.run(
         ["git", "-C", str(r), "hash-object", "-w", "--stdin"],
+        env=drivers.git_env(),
         input="/etc/passwd",
         text=True,
         capture_output=True,

@@ -137,11 +137,29 @@ def plan_verifiers(
                 jobs[idx] = (ojid, om, oitems + [c])
                 break
         else:
+            # One job per distinct verifier, each with its own ID: the ID names
+            # the candidates file and output folder, so two jobs must not share it.
+            taken = {j[0] for j in jobs}
+            base_jid, n = jid, 2
+            while jid in taken:
+                jid, n = f"{base_jid}-{n}", n + 1
             jobs.append((jid, m, [c]))
 
     if effort_override:
         jobs = [(jid, replace(m, effort=effort_override), items) for jid, m, items in jobs]
     return jobs
+
+
+def keep_assigned_decisions(verified: list[dict], assigned: list[dict]) -> tuple[list[dict], list[str]]:
+    """Keep a verifier's decisions on the candidates it was given; return the rest's IDs.
+
+    A decision on any other ID is dropped: it could reject a finding the
+    verifier's own CLI reported, or one assigned to another verifier.
+    """
+    ids = {str(c.get("id", "")).strip() for c in assigned}
+    kept = [v for v in verified if str(v.get("id", "")).strip() in ids]
+    stray = [str(v.get("id", "")) for v in verified if str(v.get("id", "")).strip() not in ids]
+    return kept, stray
 
 
 def merge_verification(candidates: list[dict], verifier_results: list[dict]) -> dict:

@@ -543,10 +543,30 @@ def last_line(text: str) -> str:
 # Git & Snapshot Isolation
 # --------------------------------------------------------------------------
 
+# Variables that point git at a repository. Hooks (pre-push, pre-commit) set
+# GIT_DIR, and `git -C <repo>` does not override it, so every git call here
+# runs without them and acts on the repository it names.
+GIT_LOCATION_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+)
+
+
+def git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k.upper() not in GIT_LOCATION_VARS}
+
+
 def git(repo: Path, *args: str, check: bool = True) -> str:
     proc = subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
+        env=git_env(),
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -611,9 +631,14 @@ def collect_change(
             "--no-textconv",
             "--ignore-submodules=none",
             "--submodule=short",
+            # Fixed prefixes: the parser strips "a/" and "b/", and a user's
+            # diff.noprefix or diff.mnemonicPrefix would otherwise change them.
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             f"{merge_base}..{head_sha}",
         ],
         capture_output=True,
+        env=git_env(),
     )
     if proc.returncode != 0:
         raise DeepReviewError(f"git diff failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
@@ -651,9 +676,12 @@ def collect_delta(repo: Path, prev_head: str, head_sha: str, shared: Path) -> by
             "--no-textconv",
             "--ignore-submodules=none",
             "--submodule=short",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             f"{prev_head}..{head_sha}",
         ],
         capture_output=True,
+        env=git_env(),
     )
     if proc.returncode != 0:
         raise DeepReviewError(f"git diff {prev_head}..{head_sha} failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
@@ -667,6 +695,7 @@ def _ls_tree(repo: Path, rev: str, paths: list[str] | None = None) -> list[tuple
     proc = subprocess.run(
         ["git", "-C", str(repo), "ls-tree", "-r", "-z", rev, "--", *(paths or [])],
         capture_output=True,
+        env=git_env(),
     )
     if proc.returncode != 0:
         raise DeepReviewError(
@@ -691,6 +720,7 @@ def _export(repo: Path, rev: str, paths: list[str], dest: Path) -> list[str]:
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
+        env=git_env(),
     )
     skipped: list[str] = []
     root = os.path.abspath(dest)
@@ -702,8 +732,12 @@ def _export(repo: Path, rev: str, paths: list[str], dest: Path) -> list[str]:
             header = proc.stdout.readline().split()
             if len(header) != 3 or header[1] != b"blob":
                 raise DeepReviewError(f"git cat-file could not read {oid} while exporting {rev[:12]}")
-            data = proc.stdout.read(int(header[2]))
-            proc.stdout.read(1)
+            size = int(header[2])
+            data = proc.stdout.read(size)
+            if len(data) != size or proc.stdout.read(1) != b"\n":
+                # A short read means cat-file died mid-blob: never write a
+                # truncated file a reviewer would take for the committed one.
+                raise DeepReviewError(f"git cat-file returned a truncated blob {oid} while exporting {rev[:12]}")
             name = raw_path.decode("utf-8", "surrogateescape")
             parts = name.split("/")
             try:
@@ -720,7 +754,9 @@ def _export(repo: Path, rev: str, paths: list[str], dest: Path) -> list[str]:
                 skipped.append(name.encode("utf-8", "backslashreplace").decode("ascii", "backslashreplace"))
     finally:
         proc.stdin.close()
-        proc.wait()
+        code = proc.wait()
+    if code != 0:
+        raise DeepReviewError(f"git cat-file exited {code} while exporting {rev[:12]}")
     return skipped
 
 
@@ -728,7 +764,12 @@ def _tracked(repo: Path, rev: str, path: str) -> bool:
     return bool(git(repo, "ls-tree", "--name-only", rev, "--", path, check=False).strip())
 
 
-def snapshot(repo: Path, change: dict, shared: Path) -> tuple[Path, list[str]]:
+def snapshot(repo: Path, change: dict, shared: Path, also_since: str | None = None) -> tuple[Path, list[str]]:
+    """Export HEAD into shared/tree, keeping HEAD copies of changed auto-loaded files aside.
+
+    also_since: a recheck's previous head. Files the fix delta touched count as
+    changed too, even when the full base..head range shows no difference.
+    """
     tree = shared / "tree"
     tree.mkdir()
     head, base = change["head_sha"], change["base_tip"]
@@ -747,6 +788,8 @@ def snapshot(repo: Path, change: dict, shared: Path) -> tuple[Path, list[str]]:
         return next((p for p in AUTOLOADED if low == p.lower() or low.startswith(p.lower() + "/")), None)
 
     changed = git(repo, "diff", "--name-only", "--no-renames", "-z", change["base_sha"], head).split("\0")
+    if also_since:
+        changed += git(repo, "diff", "--name-only", "--no-renames", "-z", also_since, head).split("\0")
     touched = sorted({a for a in map(autoloaded, changed) if a}, key=AUTOLOADED.index)
     kept = shared / "changed-autoloaded"
     wanted = {p.lower() for p in AUTOLOADED}
@@ -837,7 +880,9 @@ def reserve(out: Path) -> None:
         if (parent / ".deep-review-run").exists():
             raise DeepReviewError(f"results folder {out} is inside another run's folder ({parent})")
     existing = next(p for p in (out, *out.parents) if p.exists())
-    inside = subprocess.run(["git", "-C", str(existing), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    inside = subprocess.run(
+        ["git", "-C", str(existing), "rev-parse", "--show-toplevel"], capture_output=True, text=True, env=git_env()
+    )
     if inside.returncode == 0:
         raise DeepReviewError(
             f"results folder {out} is inside a git checkout ({inside.stdout.strip()}); "

@@ -55,6 +55,9 @@ members = ["astra-x", "neon-x", "claude"]
 def git_sh(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), *args],
+        # Without GIT_DIR and friends, so a suite run from a git hook cannot
+        # reconfigure the developer's own repository.
+        env=drivers.git_env(),
         check=True,
         capture_output=True,
         text=True,
