@@ -251,6 +251,21 @@ def coverage_gaps(specialist_results: list[dict], change: dict | None = None) ->
     return gaps
 
 
+def prior_coverage_gaps(prev_summary: dict) -> list[str]:
+    """What an earlier run left unreviewed: failed specialists and coverage gaps.
+
+    A recheck reviews only the fix delta and the prior findings, so it cannot
+    recover this coverage; only a full rerun can.
+    """
+    specialists = prev_summary.get("specialists") or []
+    gaps = [
+        f"{r.get('task_id', r.get('member', '?'))}: specialist failed ({r.get('detail') or 'no detail'})"
+        for r in specialists
+        if r.get("status") == "failed"
+    ]
+    return gaps + coverage_gaps(specialists, prev_summary.get("change"))
+
+
 def compute_readiness(
     specialist_results: list[dict], verifier_results: list[dict], merged: dict, change: dict | None = None
 ) -> str:
@@ -397,6 +412,17 @@ def render_claude_fix_prompt(run_data: dict) -> str:
         f"```bash\npython \"{script_path}\" recheck --prev \"{run_data['out']}\"\n```",
         "",
     ]
+    unreviewed = prior_coverage_gaps(run_data)
+    if unreviewed:
+        # A recheck covers only the fix delta; it cannot recover this coverage.
+        lines[2:6] = [
+            "Verify each finding below against the repository code, fix every valid root cause in one batch, "
+            "add regression tests, and commit. This run also left material unreviewed, so a recheck cannot "
+            "clear it: run the full review again instead.",
+            "",
+            *[f"> - {g}" for g in unreviewed],
+            "",
+        ]
     for grp, items in groups.items():
         lines.append(f"## Group: `{grp}`")
         for f in items:

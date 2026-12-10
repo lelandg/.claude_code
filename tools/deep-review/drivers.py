@@ -842,8 +842,6 @@ def rule_files(repo: Path, shared: Path, base_tip: str) -> list[Path]:
     if GLOBAL_RULES.is_file():
         shutil.copyfile(GLOBAL_RULES, rules / "global-AGENTS.md")
         out.append(rules / "global-AGENTS.md")
-    if USER_CONFIG.is_file():
-        shutil.copyfile(USER_CONFIG, rules / "council.toml")
     if INSTRUCTIONS.is_dir():
         (rules / "instructions").mkdir(exist_ok=True)
         for f in sorted(INSTRUCTIONS.glob("*.md")):

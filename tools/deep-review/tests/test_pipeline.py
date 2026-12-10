@@ -186,6 +186,7 @@ def test_full_pipeline_security_profile_verify_and_recheck(tmp_path: Path, cfg_f
     assert all(rv["status"] == "failed" for rv in rc_skip_data["reviewers"])
     assert all("F1" in rv["detail"] for rv in rc_skip_data["reviewers"])
     assert rc_data["snapshot_skipped"] == []
+    assert rc_data["prior_coverage_gaps"] == []
 
     # A file the snapshot could not export blocks a clean recheck, whatever the replies say.
     real_snapshot = deep_review.snapshot

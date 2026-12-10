@@ -574,3 +574,33 @@ def test_parse_answer_rejects_object_nested_in_array(reply: str):
 )
 def test_parse_answer_keeps_standalone_object(reply: str):
     assert drivers.parse_answer(reply) == {"verdict": "clean", "findings": []}
+
+
+def test_prior_coverage_gaps_block_a_recheck_and_redirect_the_fix_prompt():
+    prev = {
+        "specialists": [
+            {"task_id": "security", "status": "failed", "detail": "timed out"},
+            {"task_id": "correctness", "status": "ok", "not_reviewed": ["app/big.py"]},
+        ],
+        "change": {"snapshot_skipped": []},
+    }
+    gaps = synthesis.prior_coverage_gaps(prev)
+    assert any("security" in g and "failed" in g for g in gaps)
+    assert any("app/big.py" in g for g in gaps)
+    assert synthesis.prior_coverage_gaps({"specialists": [{"task_id": "x", "status": "ok"}], "change": {}}) == []
+
+
+def test_user_council_config_is_not_copied_into_reviewer_material(tmp_path: Path, monkeypatch):
+    from conftest import git_sh, init_test_repo
+
+    cfg = tmp_path / "home-council.toml"
+    cfg.write_text("[members.private]\n", encoding="utf-8")
+    monkeypatch.setattr(drivers, "USER_CONFIG", cfg)
+    r = init_test_repo(tmp_path)
+    (r / "a.txt").write_text("x\n", encoding="utf-8")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "base")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    drivers.rule_files(r, shared, "HEAD")
+    assert not (shared / "rules" / "council.toml").exists()

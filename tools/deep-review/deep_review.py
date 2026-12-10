@@ -64,6 +64,7 @@ from synthesis import (  # noqa: E402
     deduplicate_findings,
     keep_assigned_decisions,
     merge_verification,
+    prior_coverage_gaps,
     plan_verifiers,
     render_claude_fix_prompt,
     render_summary_md,
@@ -431,6 +432,9 @@ def run_recheck(
         # Files the snapshot could not export: no reviewer saw them, so a
         # recheck with any of these cannot pass, whatever the replies say.
         "snapshot_skipped": list(change.get("snapshot_skipped") or []),
+        # What the earlier run never reviewed. A recheck covers only the fix
+        # delta, so it cannot pass while these stand: rerun the full review.
+        "prior_coverage_gaps": prior_coverage_gaps(prev_summary),
     }
     md_lines = [
         f"# Deep Review Recheck: `{prev_head[:12]}..{head_sha[:12]}`",
@@ -440,6 +444,13 @@ def run_recheck(
         "| Reviewer | Model | Status | Verdict | New Findings |",
         "|---|---|---|---|---|",
     ]
+    if recheck_data["prior_coverage_gaps"]:
+        md_lines[2:2] = [
+            "> **Incomplete:** the previous run left these unreviewed. A recheck covers only the fix delta;"
+            " run the full review again to cover them:",
+            *[f"> - {g}" for g in recheck_data["prior_coverage_gaps"]],
+            "",
+        ]
     if recheck_data["snapshot_skipped"]:
         md_lines[2:2] = [
             "> **Incomplete:** these tracked files could not be exported to the snapshot, so no reviewer saw them:",
@@ -790,7 +801,11 @@ def main(argv: list[str] | None = None, runner=execute) -> int:
                 for r in rc_data["reviewers"]:
                     print(f"{r['member']}: {' '.join(r['argv'])}")
                 return EXIT_OK
-            if any(r["status"] == "failed" for r in rc_data["reviewers"]) or rc_data["snapshot_skipped"]:
+            if (
+                any(r["status"] == "failed" for r in rc_data["reviewers"])
+                or rc_data["snapshot_skipped"]
+                or rc_data["prior_coverage_gaps"]
+            ):
                 return EXIT_MEMBER_FAILED
             if args.fail_on_findings:
                 for r in rc_data["reviewers"]:

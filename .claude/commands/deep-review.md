@@ -21,5 +21,6 @@ Run `tools/deep-review/deep_review.py` on the current repository's committed bra
 5. **If you committed fixes in step 4, run the incremental recheck before pushing / marking PR ready** (skip it when readiness was `READY_FOR_PR`: with no fix commits there is nothing to recheck, and recheck refuses an unchanged HEAD):
    - `python .../deep_review.py recheck --prev "<run-dir>"`
    - Confirm all prior findings are `fixed` and `new_findings` is empty.
+   - If the first run also failed a specialist or left material unreviewed, a recheck cannot clear that (it covers only the fix delta) and exits 10: run the full review again instead.
 6. **Optional — promote major invariants:** if the review uncovered a subtle repo-wide invariant worth remembering on future PRs, run:
    - `python .../deep_review.py harvest-learnings --repo <abs-repo-path> --from-run "<run-dir>" --apply`
