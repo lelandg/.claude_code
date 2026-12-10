@@ -102,20 +102,27 @@ class ChangedFile:
 
     @property
     def is_test(self) -> bool:
-        low = self.path.lower()
-        name = low.rsplit("/", 1)[-1]
-        return (
-            low.startswith("tests/")
-            or "/tests/" in low
-            or "/__tests__/" in low
-            or name.startswith("test_")
-            or name.endswith(("_test.py", "_test.go", ".test.ts", ".test.tsx", ".test.js", ".spec.ts", ".spec.js"))
-        )
+        return is_test_path(self.path)
 
     @property
     def is_doc(self) -> bool:
         low = self.path.lower()
         return Path(low).suffix in DOC_EXTS or low.startswith(("docs/", "notes/", "plans/"))
+
+
+def is_test_path(rel: str) -> bool:
+    """The one test-file classifier, for changed files and wiring hits alike."""
+    low = rel.replace("\\", "/").lower()
+    name = low.rsplit("/", 1)[-1]
+    return (
+        low.startswith(("tests/", "__tests__/"))
+        or "/tests/" in low
+        or "/__tests__/" in low
+        or name.startswith("test_")
+        or name.endswith(("_test.py", "_test.go"))
+        or ".test." in name
+        or ".spec." in name
+    )
 
 
 @dataclass
@@ -135,10 +142,35 @@ class Shard:
     diff_relpath: str
 
 
+_GIT_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
 def _unquote_git_path(token: str) -> str:
+    """Undo git's C-style path quoting ("caf\\303\\251.py" -> "café.py").
+
+    The octal escapes are bytes of the UTF-8 name, so they are collected as
+    bytes and decoded once, with the same policy the snapshot export uses.
+    """
     token = token.strip()
     if token.startswith('"') and token.endswith('"') and len(token) >= 2:
-        token = token[1:-1].encode("utf-8").decode("unicode_escape", errors="replace")
+        body = token[1:-1]
+        raw = bytearray()
+        i = 0
+        while i < len(body):
+            ch = body[i]
+            if ch == "\\" and i + 1 < len(body):
+                octal = body[i + 1 : i + 4]
+                if len(octal) == 3 and all(c in "01234567" for c in octal):
+                    raw.append(int(octal, 8))
+                    i += 4
+                    continue
+                if body[i + 1] in _GIT_C_ESCAPES:
+                    raw.append(_GIT_C_ESCAPES[body[i + 1]])
+                    i += 2
+                    continue
+            raw.extend(ch.encode("utf-8"))
+            i += 1
+        token = raw.decode("utf-8", "surrogateescape")
     return token[2:] if token.startswith(("a/", "b/")) else token
 
 
@@ -171,9 +203,15 @@ def parse_unified_diff(diff_text: str) -> list[ChangedFile]:
     for line in diff_text.splitlines():
         if line.startswith("diff --git "):
             flush_file()
-            parts = line[len("diff --git "):].split(" b/", 1)
+            rest = line[len("diff --git "):]
+            if ' "b/' in rest:  # quoted (non-ASCII or special) path
+                parts = rest.split(' "b/', 1)
+                new_raw = '"b/' + parts[1]
+            else:
+                parts = rest.split(" b/", 1)
+                new_raw = "b/" + parts[1] if len(parts) == 2 else ""
             old_tok = _unquote_git_path(parts[0]) if parts else ""
-            new_tok = _unquote_git_path("b/" + parts[1]) if len(parts) == 2 else old_tok
+            new_tok = _unquote_git_path(new_raw) if new_raw else old_tok
             cur = ChangedFile(path=new_tok, old_path=old_tok if old_tok != new_tok else None, status="M",
                               added_lines=0, removed_lines=0)
             cur_lines = [line]
@@ -540,6 +578,9 @@ def _search_fixed(tree: Path, needle: str, max_hits: int = 30) -> list[tuple[str
             "--no-heading",
             "--line-number",
             "--fixed-strings",
+            # .gitignore/.ignore must not hide tracked callers: the Python
+            # fallback reads every file, and both backends must agree.
+            "--no-ignore",
             *(["--word-regexp"] if is_ident else []),
             "--max-count",
             "8",
@@ -598,9 +639,7 @@ def _search_fixed(tree: Path, needle: str, max_hits: int = 30) -> list[tuple[str
 
 
 def _is_test_relpath(rel: str) -> bool:
-    low = rel.lower()
-    name = low.rsplit("/", 1)[-1]
-    return low.startswith("tests/") or "/tests/" in low or name.startswith("test_") or ".test." in name or ".spec." in name
+    return is_test_path(rel)
 
 
 def _is_code_relpath(rel: str) -> bool:
@@ -701,7 +740,9 @@ def _tool_failure(proc: subprocess.CompletedProcess) -> str:
     return f"failed (exit {proc.returncode}: {detail})"
 
 
-def run_static_sweep(tree: Path, changed_files: list[ChangedFile], enabled: bool = True) -> dict:
+def run_static_sweep(
+    tree: Path, changed_files: list[ChangedFile], enabled: bool = True, proposed: Path | None = None
+) -> dict:
     """Run available fast read-only linters/scanners on changed files.
 
     The tree is an untrusted head snapshot: no scanner may load code or
@@ -712,20 +753,32 @@ def run_static_sweep(tree: Path, changed_files: list[ChangedFile], enabled: bool
     if not enabled:
         return report
 
-    # Changed paths that resolve inside the snapshot, as clean relative paths.
+    # Changed paths that resolve inside the snapshot, as clean relative paths,
+    # each with the file holding its HEAD content. For an auto-loaded file
+    # the snapshot holds the BASE copy; its proposed copy is under
+    # `proposed` (changed-autoloaded/), and that is what must be scanned.
     tree_res = tree.resolve()
-    inside: list[tuple[ChangedFile, str]] = []
+    inside: list[tuple[ChangedFile, str, Path]] = []
     for cf in changed_files:
         target = contained_path(tree, cf.path)
-        if target is not None and target.is_file():
-            inside.append((cf, target.relative_to(tree_res).as_posix()))
-    py_files = [rel for _cf, rel in inside if rel.endswith(".py")]
+        if target is None:
+            continue
+        rel = target.relative_to(tree_res).as_posix()
+        head_copy = contained_path(proposed, rel) if proposed is not None and proposed.is_dir() else None
+        if head_copy is not None and head_copy.is_file():
+            inside.append((cf, rel, head_copy))
+        elif target.is_file():
+            inside.append((cf, rel, target))
+    # ruff and mypy read the tree in place, so only unswapped files go to them.
+    py_files = [rel for _cf, rel, src in inside if rel.endswith(".py") and src.is_relative_to(tree_res)]
 
     ruff_exe = find_cli("ruff")
     if ruff_exe and py_files:
         try:
             proc = subprocess.run(
-                [ruff_exe, "check", "--no-fix", "--output-format", "json", "--", *py_files],
+                # --isolated: the branch's ruff.toml/pyproject could otherwise
+                # ignore the very rules this independent sweep reports.
+                [ruff_exe, "check", "--isolated", "--no-cache", "--no-fix", "--output-format", "json", "--", *py_files],
                 cwd=tree,
                 capture_output=True,
                 stdin=subprocess.DEVNULL,
@@ -755,7 +808,7 @@ def run_static_sweep(tree: Path, changed_files: list[ChangedFile], enabled: bool
             report["tools"]["ruff"] = f"skipped ({exc})"
 
     gitleaks_exe = find_cli("gitleaks")
-    existing_changed = [rel for cf, rel in inside if cf.status != "D"]
+    existing_changed = [(rel, src) for cf, rel, src in inside if cf.status != "D"]
     if gitleaks_exe and existing_changed:
         with tempfile.TemporaryDirectory(prefix="dr-gl-") as tmp:
             # Scan source and trusted settings live side by side, never mixed:
@@ -768,12 +821,12 @@ def run_static_sweep(tree: Path, changed_files: list[ChangedFile], enabled: bool
             trusted.mkdir()
             trusted_cfg = trusted / "gitleaks.toml"
             trusted_cfg.write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
-            for rel in existing_changed:
+            for rel, src in existing_changed:
                 if rel.rsplit("/", 1)[-1].lower() in GITLEAKS_SETTINGS_FILES:
                     continue  # settings, not scan material; see above
                 dst = sub / rel  # rel is normalized and contained, so dst stays in sub
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(tree_res / rel, dst)
+                shutil.copyfile(src, dst)
             rpt = trusted / "report.json"
             try:
                 proc = subprocess.run(
@@ -1010,7 +1063,9 @@ def generate_context_pack(
     signals = detect_risk_signals(changed_files)
     profile = choose_profile(changed_files, requested_profile, signals)
     wiring = build_wiring_graph(tree, changed_files)
-    static_report = run_static_sweep(tree, changed_files, enabled=enable_static)
+    static_report = run_static_sweep(
+        tree, changed_files, enabled=enable_static, proposed=shared / "changed-autoloaded"
+    )
     learnings = load_base_learnings(repo, change["base_tip"], [cf.path for cf in changed_files])
     shards = build_shards(changed_files, pack_dir / "shards", profile)
 

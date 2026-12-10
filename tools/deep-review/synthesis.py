@@ -7,14 +7,14 @@ from dataclasses import replace
 from pathlib import Path
 
 from drivers import Config, Member, strip_dot_slash
-from specialists import _pick_member
 
 SEVERITY_RANK = {"critical": 0, "major": 1, "minor": 2}
 WORD_RE = re.compile(r"[a-z0-9_]{2,}")
 
 
 def _norm_file(path: str) -> str:
-    return strip_dot_slash(path).lower()
+    # Case is kept: on Linux app/User.py and app/user.py are different files.
+    return strip_dot_slash(path)
 
 
 def _tokens(f: dict) -> set[str]:
@@ -112,43 +112,32 @@ def plan_verifiers(
     if not candidates:
         return []
 
-    by_family: dict[str, list[dict]] = {"codex": [], "agy": [], "other": []}
-    for c in candidates:
-        clis = set(c.get("source_clis") or [])
-        if clis == {"codex"}:
-            by_family["codex"].append(c)
-        elif clis == {"agy"}:
-            by_family["agy"].append(c)
-        else:
-            by_family["other"].append(c)
-
+    # Every CLI that reported a candidate is excluded from verifying it, so a
+    # finding two families agreed on still goes to a third. When no other CLI
+    # is available the candidate stays active as "unverified" rather than
+    # being confirmed by a model that already believes it.
+    prefs = {
+        frozenset({"codex"}): ("verify-by-neon", ["neon", "claude", "copilot", "astra"]),
+        frozenset({"agy"}): ("verify-by-astra", ["astra", "claude", "copilot", "neon"]),
+    }
     jobs: list[tuple[str, Member, list[dict]]] = []
-    # A single-family candidate is only verified by another family. When the
-    # fallback lands on the reporting family, no job is planned: the
-    # candidates stay active as "unverified" rather than being self-confirmed.
-    if by_family["codex"]:
-        m = _pick_member(cfg, ["neon", "claude", "astra"], available, fallback=fallback, effort_override=effort_override)
-        if m.cli != "codex":
-            jobs.append(("verify-by-neon", m, by_family["codex"]))
-    if by_family["agy"]:
-        m = _pick_member(cfg, ["astra", "claude", "neon"], available, fallback=fallback, effort_override=effort_override)
-        if m.cli != "agy":
-            jobs.append(("verify-by-astra", m, by_family["agy"]))
-    if by_family["other"]:
-        m = _pick_member(cfg, ["astra", "neon", "claude"], available, fallback=fallback, effort_override=effort_override)
-        # Same rule for single-CLI candidates outside codex/agy (claude-only,
-        # copilot-only): never hand them back to the CLI that reported them.
-        by_family["other"] = [c for c in by_family["other"] if set(c.get("source_clis") or []) != {m.cli}]
-    if by_family["other"]:
-        # Merge into existing verify-by-astra job if same member
-        merged = False
-        for idx, (jid, jm, jitems) in enumerate(jobs):
-            if jm.cli == m.cli and jm.model == m.model:
-                jobs[idx] = (jid, jm, jitems + by_family["other"])
-                merged = True
+    for c in candidates:
+        sources = frozenset(c.get("source_clis") or [])
+        jid, order = prefs.get(sources, ("verify-other", ["astra", "neon", "claude", "copilot"]))
+        order = order + [n for n in cfg.members if n not in order]
+        m = next(
+            (cfg.members[n] for n in order
+             if n in cfg.members and cfg.members[n].cli not in sources and available.get(cfg.members[n].cli)),
+            None,
+        )
+        if m is None:
+            continue
+        for idx, (ojid, om, oitems) in enumerate(jobs):
+            if (om.cli, om.model) == (m.cli, m.model):
+                jobs[idx] = (ojid, om, oitems + [c])
                 break
-        if not merged:
-            jobs.append(("verify-other", m, by_family["other"]))
+        else:
+            jobs.append((jid, m, [c]))
 
     if effort_override:
         jobs = [(jid, replace(m, effort=effort_override), items) for jid, m, items in jobs]
@@ -232,13 +221,27 @@ def merge_verification(candidates: list[dict], verifier_results: list[dict]) -> 
     }
 
 
-def compute_readiness(specialist_results: list[dict], verifier_results: list[dict], merged: dict) -> str:
+def coverage_gaps(specialist_results: list[dict], change: dict | None = None) -> list[str]:
+    """Material no reviewer saw: what specialists declared not_reviewed, plus
+    tracked files the snapshot could not export."""
+    gaps: list[str] = []
+    for r in specialist_results:
+        for item in r.get("not_reviewed") or []:
+            gaps.append(f"{r.get('task_id', r.get('member', '?'))}: {item}")
+    for path in (change or {}).get("snapshot_skipped") or []:
+        gaps.append(f"snapshot: {path} (could not be exported)")
+    return gaps
+
+
+def compute_readiness(
+    specialist_results: list[dict], verifier_results: list[dict], merged: dict, change: dict | None = None
+) -> str:
     any_failed = any(r.get("status") == "failed" for r in specialist_results) or any(
         r.get("status") == "failed" for r in verifier_results
     )
     if merged["active"]:
         return "FIX_BEFORE_PR"
-    if any_failed:
+    if any_failed or coverage_gaps(specialist_results, change):
         return "INCOMPLETE_REVIEW"
     return "READY_FOR_PR"
 
@@ -264,6 +267,11 @@ def render_summary_md(run_data: dict) -> str:
             f"`{c['head_sha'][:12]}` was reviewed.",
             "",
         ]
+    gaps = coverage_gaps(run_data["specialists"], c)
+    if gaps:
+        lines += ["> **Not reviewed:** this material was not covered, so the review cannot claim it:"]
+        lines += [f"> - {g}" for g in gaps[:30]]
+        lines += [""]
     if meta.get("asymmetries_count"):
         lines += [
             f"> **Wiring Alert:** Stage 1 detected **{meta['asymmetries_count']}** writer/reader asymmetry(s) "

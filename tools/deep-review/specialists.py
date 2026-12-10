@@ -136,16 +136,33 @@ def plan_specialists(
             m = replace(m, effort=effort_override)
         custom_pool.append(m)
 
-    def pick(preferred: list[str], default_effort: str | None = None) -> Member:
+    used: list[Member] = []
+
+    def pick(preferred: list[str], default_effort: str | None = None, exclude_cli: str | None = None) -> Member:
         if custom_pool:
-            # Rotate across custom_pool by preferred CLI family if available, else index 0
-            for pref in preferred:
-                base_m = _resolve_member_spec(cfg, pref)
-                if base_m:
-                    for cm in custom_pool:
-                        if cm.cli == base_m.cli:
-                            return cm
+            # Prefer a selected member of the preferred family that has no task
+            # yet, so every member the user named gets work; reuse only after.
+            pool = [cm for cm in custom_pool if cm.cli != exclude_cli] or custom_pool
+            for fresh_only in (True, False):
+                for pref in preferred:
+                    base_m = _resolve_member_spec(cfg, pref)
+                    if base_m:
+                        for cm in pool:
+                            if cm.cli == base_m.cli and (not fresh_only or cm not in used):
+                                used.append(cm)
+                                return cm
+                for cm in pool:
+                    if not fresh_only or cm not in used:
+                        used.append(cm)
+                        return cm
             return custom_pool[0]
+        if exclude_cli:
+            # An independent pass: try every configured member on another CLI.
+            others = [n for n, cm in cfg.members.items() if cm.cli != exclude_cli and available.get(cm.cli)]
+            preferred = [p for p in preferred if (_resolve_member_spec(cfg, p) or Member("", exclude_cli, "")).cli != exclude_cli]
+            preferred = preferred + [n for n in others if n not in preferred]
+            if not preferred:
+                return _pick_member(cfg, [], available, fallback=fallback, effort_override=effort_override)
         eff = effort_override or default_effort
         m = _pick_member(cfg, preferred, available, fallback=fallback, effort_override=None)
         if eff and "@" not in next((p for p in preferred if p.split("@")[0] == m.name), ""):
@@ -211,7 +228,7 @@ def plan_specialists(
         )
     )
     if profile == "security":
-        neon_sec = pick(["neon-x", "neon@xhigh", "claude", "astra-x"])
+        neon_sec = pick(["neon-x", "neon@xhigh", "claude", "astra-x"], exclude_cli=tasks[0].member.cli)
         # A second pass is only worth running on a different model.
         first = tasks[0].member
         if (neon_sec.cli, neon_sec.model) != (first.cli, first.model):
@@ -292,12 +309,21 @@ def build_prompt(
         swapped = (
             "This change edits auto-loaded files: "
             + ", ".join(touched_autoloaded)
-            + f". Snapshot holds base versions; proposed edits are in {material / 'changed-autoloaded'} and the diff."
+            + ". At those paths the snapshot holds the BASE versions; the proposed (HEAD) versions are in "
+            + f"{material / 'changed-autoloaded'} and the diff. For any check of, or evidence quoted from, these "
+            + "files, read and quote the proposed copy; use the snapshot path only as the base to compare against."
         )
     else:
         swapped = "This change does not edit any auto-loaded agent configuration file."
     for name in change.get("snapshot_reserved_removed") or []:
         swapped += f" (Reserved entry {name} was omitted from snapshot; inspect via diff.)"
+    skipped = change.get("snapshot_skipped") or []
+    if skipped:
+        swapped += (
+            " These tracked files could not be exported to the snapshot (unsafe or colliding names): "
+            + ", ".join(skipped[:20])
+            + ". Inspect them via the diff where it covers them, and list any you could not check in not_reviewed."
+        )
 
     values: dict[str, str] = {
         "REPO_NAME": repo.name,

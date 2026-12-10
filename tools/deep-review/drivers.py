@@ -484,13 +484,22 @@ def resolve(argv: list[str]) -> list[str]:
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill the reviewer and its children; fall back to the direct process."""
+    tree_killed = False
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
+            res = subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
+            tree_killed = res.returncode == 0
         else:
             os.killpg(proc.pid, signal.SIGKILL)
+            tree_killed = True
     except (OSError, subprocess.SubprocessError):
-        proc.kill()
+        pass
+    if not tree_killed and proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
 
 
 def execute(inv: Invocation, timeout: int) -> tuple[int, str, str]:
@@ -509,12 +518,14 @@ def execute(inv: Invocation, timeout: int) -> tuple[int, str, str]:
     )
     try:
         out, err = proc.communicate(inv.stdin, timeout=timeout + 60)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         _kill_tree(proc)
         try:
             proc.communicate(timeout=30)
         except subprocess.TimeoutExpired:
-            pass
+            raise subprocess.TimeoutExpired(
+                exc.cmd, exc.timeout, output=f"reviewer pid {proc.pid} may still be running: cleanup not confirmed"
+            ) from exc
         raise
     return proc.returncode, out, err
 
@@ -586,6 +597,7 @@ def collect_change(
     shared: Path,
     resolved: tuple[str, str, str, str] | None = None,
     diff_filename: str = "change.diff",
+    allow_empty: bool = False,
 ) -> dict:
     base, base_tip, merge_base, head_sha = resolved or resolve_range(repo, base, head)
     proc = subprocess.run(
@@ -606,7 +618,9 @@ def collect_change(
     if proc.returncode != 0:
         raise DeepReviewError(f"git diff failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
     diff = proc.stdout
-    if not diff.strip():
+    if not diff.strip() and not allow_empty:
+        # A recheck passes allow_empty: fixes that restore the base tree leave
+        # an empty full diff but still have a delta worth checking.
         raise DeepReviewError(f"nothing to review: {base}...{head} is empty")
     log = git(repo, "log", "--no-decorate", "--format=%h %s%n%n%b", f"{merge_base}..{head_sha}").strip()
     (shared / diff_filename).write_bytes(diff)
@@ -953,10 +967,16 @@ def judge_verifier(code: int | None, text: str, err: str, head_sha: str) -> tupl
     verified = answer.get("verified")
     if not isinstance(verified, list):
         return "failed", "verified is missing or not a list", answer
+    seen_ids: set[str] = set()
     for item in verified:
         if not isinstance(item, dict):
             return "failed", "verified entry is not an object", answer
         cid = item.get("id")
+        if isinstance(cid, str):
+            if cid.strip() in seen_ids:
+                # Two decisions for one candidate: list order must not settle it.
+                return "failed", f"verified lists candidate {cid.strip()} more than once", answer
+            seen_ids.add(cid.strip())
         decision = str(item.get("decision", "")).lower()
         reason = item.get("reason")
         if not (isinstance(cid, str) and cid.strip() and decision in VERIFIER_DECISIONS and isinstance(reason, str) and reason.strip()):
@@ -1012,9 +1032,10 @@ def judge_recheck(code: int | None, text: str, err: str, head_sha: str) -> tuple
     all_fixed = all(item["status"] == "fixed" for item in prior)
     if verdict == "clean" and (new_findings or not all_fixed):
         return "failed", "verdict is clean but a prior finding is not fixed or new findings are listed", answer
-    if verdict == "clean" and not_reviewed:
+    if not_reviewed:
+        # Whatever the verdict, a recheck that skipped material is incomplete.
         why = "; ".join(str(x) for x in not_reviewed)
-        return "failed", f"verdict is clean but material was not reviewed: {why[:300]}", answer
+        return "failed", f"material was not reviewed: {why[:300]}", answer
     return "ok", "", answer
 
 

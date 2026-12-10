@@ -90,8 +90,10 @@ def _run_job(job: Job, judge_fn, head_sha: str, runner=execute) -> dict:
         (job.out / "err.txt").write_text(err, encoding="utf-8", errors="backslashreplace")
     except FileNotFoundError:
         early = f"{m.cli} is not installed or not on PATH"
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         early = f"timed out after {m.timeout}s"
+        if isinstance(exc.output, str) and exc.output:
+            early += f"; {exc.output}"
     except DeepReviewError as exc:
         early = str(exc)[:300]
     except Exception as exc:
@@ -259,7 +261,7 @@ def run_review(
             verifier_results.append(res)
 
     merged = merge_verification(candidates, verifier_results)
-    readiness = "DRY_RUN" if dry_run else compute_readiness(specialist_results, verifier_results, merged)
+    readiness = "DRY_RUN" if dry_run else compute_readiness(specialist_results, verifier_results, merged, change)
 
     run_data = {
         "repo": str(repo),
@@ -315,7 +317,7 @@ def run_recheck(
         )
 
     reserve(out)
-    change = collect_change(target_repo, base_ref, head, out, resolved)
+    change = collect_change(target_repo, base_ref, head, out, resolved, allow_empty=True)
     delta = collect_delta(target_repo, prev_head, head_sha, out)
     if not delta.strip():
         raise DeepReviewError(f"no diff between {prev_head[:12]} and {head_sha[:12]}")
@@ -340,7 +342,10 @@ def run_recheck(
     available = available_override if available_override is not None else detect_available_clis()
     if member_spec:
         if ":" in member_spec:
-            members = [adhoc_member(member_spec)]
+            m = adhoc_member(member_spec)
+            if m.effort is None and effort:
+                m = Member(m.name, m.cli, m.model, check_effort(effort, "--effort"), m.timeout)
+            members = [m]
         else:
             name, own_eff = (member_spec.split("@", 1) + [None])[:2] if "@" in member_spec else (member_spec, None)
             if name not in cfg.members:

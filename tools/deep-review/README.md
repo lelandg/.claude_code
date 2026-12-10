@@ -79,7 +79,7 @@ python tools/deep-review/deep_review.py harvest-learnings --repo /abs/path/to/re
 
 1. Commit feature work -> run `deep_review.py review --repo /abs/path/to/repo`.
 2. Read `summary.md` and `claude-fix-prompt.md`; fix all confirmed root causes in one batch and commit.
-3. Run `deep_review.py recheck --prev <run-dir>` until `new_findings` is empty and all prior findings are `fixed`.
+3. If step 2 produced fix commits, run `deep_review.py recheck --prev <run-dir>` until `new_findings` is empty and all prior findings are `fixed`. Skip it on `READY_FOR_PR`: there is nothing to recheck.
 4. Push, open PR as draft, let CI pass, then mark ready for CodeRabbit as the final cloud check.
 
 ## Cloud / Phase 2 Extensibility

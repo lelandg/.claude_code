@@ -256,3 +256,181 @@ def test_real_gitleaks_ignores_a_branch_config_that_allowlists_everything(tmp_pa
     (tmp_path / "k.py").write_text(f'aws = "{key}"\n', encoding="utf-8")
     report = context_pack.run_static_sweep(tmp_path, [_changed(".gitleaks.toml"), _changed("k.py")])
     assert report["tools"]["gitleaks"] == "1 finding(s)"
+
+
+# -- CodeRabbit round on PR #48 ---------------------------------------------------
+
+def test_git_quoted_non_ascii_path_round_trips(tmp_path: Path):
+    from conftest import git_sh, init_test_repo
+
+    r = init_test_repo(tmp_path)
+    (r / "base.txt").write_text("x\n", encoding="utf-8")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "base")
+    (r / "café.py").write_text("x = 1\n", encoding="utf-8")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "add")
+    diff = git_sh(r, "-c", "core.quotepath=true", "diff", "HEAD~1..HEAD")
+    assert '"b/caf\\303\\251.py"' in diff  # git really quoted it
+    (cf,) = context_pack.parse_unified_diff(diff)
+    assert cf.path == "café.py"
+
+
+def test_one_test_classifier_for_changed_files_and_hits():
+    assert context_pack.is_test_path("qa/jobs_test.py")
+    assert context_pack.is_test_path("svc/handler_test.go")
+    assert context_pack._is_test_relpath("qa/jobs_test.py")
+    assert not context_pack.is_test_path("app/jobs.py")
+
+
+def test_ripgrep_does_not_honor_ignore_files(tmp_path: Path, monkeypatch):
+    seen: dict = {}
+
+    def fake_run(argv, **kw):
+        seen["argv"] = list(argv)
+        return subprocess.CompletedProcess(argv, 1, "", "")
+
+    monkeypatch.setattr(context_pack, "find_cli", lambda name: "rg" if name == "rg" else None)
+    monkeypatch.setattr(context_pack.subprocess, "run", fake_run)
+    context_pack._search_fixed(tmp_path, "resolve_order")
+    assert "--no-ignore" in seen["argv"]
+
+
+def test_ruff_runs_isolated_from_branch_config(tmp_path: Path, monkeypatch):
+    (tmp_path / "app.py").write_text("import os\n", encoding="utf-8")
+    seen: dict = {}
+
+    def fake_run(argv, **kw):
+        seen["argv"] = list(argv)
+        return subprocess.CompletedProcess(argv, 0, "[]", "")
+
+    monkeypatch.setattr(context_pack, "find_cli", lambda name: "ruff" if name == "ruff" else None)
+    monkeypatch.setattr(context_pack.subprocess, "run", fake_run)
+    context_pack.run_static_sweep(tmp_path, [_changed("app.py")])
+    assert "--isolated" in seen["argv"]
+
+
+def test_gitleaks_scans_the_proposed_copy_of_an_autoloaded_file(tmp_path: Path, monkeypatch):
+    tree = tmp_path / "tree"
+    proposed = tmp_path / "changed-autoloaded"
+    (tree / ".claude").mkdir(parents=True)
+    (proposed / ".claude").mkdir(parents=True)
+    (tree / ".claude" / "settings.json").write_text('{"base": true}\n', encoding="utf-8")
+    (proposed / ".claude" / "settings.json").write_text('{"head": true}\n', encoding="utf-8")
+    (proposed / "AGENTS.md").write_text("new file only in head\n", encoding="utf-8")
+    seen: dict = {}
+
+    def fake_run(argv, **kw):
+        argv = list(argv)
+        src = Path(argv[argv.index("--source") + 1])
+        seen["settings"] = (src / ".claude" / "settings.json").read_text(encoding="utf-8")
+        seen["agents"] = (src / "AGENTS.md").is_file()
+        Path(argv[argv.index("--report-path") + 1]).write_text("[]", encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(context_pack, "find_cli", lambda name: "gitleaks" if name == "gitleaks" else None)
+    monkeypatch.setattr(context_pack.subprocess, "run", fake_run)
+    files = [_changed(".claude/settings.json"), _changed("AGENTS.md")]
+    context_pack.run_static_sweep(tree, files, proposed=proposed)
+    assert '"head"' in seen["settings"]
+    assert seen["agents"]
+
+
+def test_collect_change_allows_empty_full_diff_for_recheck(tmp_path: Path):
+    from conftest import git_sh, init_test_repo
+
+    r = init_test_repo(tmp_path)
+    (r / "a.py").write_text("x = 1\n", encoding="utf-8")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "base")
+    git_sh(r, "branch", "base")
+    (r / "a.py").write_text("x = 2\n", encoding="utf-8")
+    git_sh(r, "commit", "-q", "-am", "change")
+    git_sh(r, "revert", "--no-edit", "HEAD")
+    out1, out2 = tmp_path / "o1", tmp_path / "o2"
+    out1.mkdir()
+    out2.mkdir()
+    with pytest.raises(drivers.DeepReviewError, match="nothing to review"):
+        drivers.collect_change(r, "base", "HEAD", out1)
+    change = drivers.collect_change(r, "base", "HEAD", out2, allow_empty=True)
+    assert change["diff_bytes"] == 0
+
+
+def test_kill_tree_falls_back_when_taskkill_fails(monkeypatch):
+    class FakeProc:
+        pid = 4242
+        killed = False
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            FakeProc.killed = True
+
+    monkeypatch.setattr(drivers.os, "name", "nt")
+    monkeypatch.setattr(drivers.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 128, b"", b"denied"))
+    drivers._kill_tree(FakeProc())
+    assert FakeProc.killed
+
+
+def test_verifier_reply_with_duplicate_candidate_ids_fails():
+    from conftest import verifier_reply
+
+    item = {"severity": "major", "file": "a.py", "title": "t", "detail": "d", "evidence": "e", "line": 1}
+    txt = verifier_reply(HEAD, verified=[
+        {"id": "C1", "decision": "rejected", "reason": "handled"},
+        {"id": "C1", "decision": "confirmed", "reason": "real", **item},
+    ])
+    status, detail, _ = drivers.judge_verifier(0, txt, "", HEAD)
+    assert status == "failed" and "more than once" in detail
+
+
+def test_recheck_with_not_reviewed_fails_even_with_findings_verdict():
+    txt = recheck_reply(
+        HEAD,
+        prior_findings=[{"id": "F1", "status": "fixed", "evidence": "a.py:1"}],
+        verdict="findings",
+        not_reviewed=["app/payments.py"],
+    )
+    assert drivers.judge_recheck(0, txt, "", HEAD)[0] == "failed"
+
+
+def test_finding_both_families_reported_goes_to_a_third(cfg_file: Path):
+    cfg = drivers.load_config(cfg_file)
+    avail = {"codex": "codex", "agy": "agy", "claude": "claude", "copilot": None}
+    jobs = synthesis.plan_verifiers(cfg, [{"id": "C1", "source_clis": ["codex", "agy"]}], avail)
+    assert [m.cli for _jid, m, _items in jobs] == ["claude"]
+    only_two = {"codex": "codex", "agy": "agy", "claude": None, "copilot": None}
+    assert synthesis.plan_verifiers(cfg, [{"id": "C1", "source_clis": ["codex", "agy"]}], only_two) == []
+
+
+def test_not_reviewed_material_makes_readiness_incomplete():
+    spec = [{"task_id": "security", "status": "ok", "not_reviewed": ["app/payments.py"]}]
+    assert synthesis.compute_readiness(spec, [], {"active": []}) == "INCOMPLETE_REVIEW"
+    skipped = {"snapshot_skipped": ["we:ird.py"]}
+    ok_spec = [{"task_id": "security", "status": "ok", "not_reviewed": []}]
+    assert synthesis.compute_readiness(ok_spec, [], {"active": []}, skipped) == "INCOMPLETE_REVIEW"
+    assert synthesis.compute_readiness(ok_spec, [], {"active": []}, {}) == "READY_FOR_PR"
+
+
+def test_norm_file_keeps_case():
+    assert synthesis._norm_file("app/User.py") != synthesis._norm_file("app/user.py")
+
+
+def test_every_selected_member_gets_a_task(cfg_file: Path):
+    import specialists
+
+    cfg = drivers.load_config(cfg_file)
+    avail = {"codex": "codex", "agy": "agy", "claude": "claude", "copilot": "copilot"}
+    tasks = specialists.plan_specialists(cfg, "fast", [], avail, explicit_members="astra,astra-x")
+    assert {t.member.name for t in tasks} == {"astra", "astra-x"}
+
+
+def test_security_second_pass_uses_another_available_cli(cfg_file: Path):
+    import specialists
+
+    cfg = drivers.load_config(cfg_file)
+    avail = {"codex": "codex", "agy": None, "claude": None, "copilot": "copilot"}
+    tasks = specialists.plan_specialists(cfg, "security", [], avail)
+    sec = [t for t in tasks if t.role == "security"]
+    assert [t.member.cli for t in sec] == ["codex", "copilot"]

@@ -15,10 +15,10 @@ Run `tools/deep-review/deep_review.py` on the current repository's committed bra
 3. **Read the output directory** printed at the top of the report (`Out: <run-dir>`):
    - Inspect `<run-dir>/summary.md` and `<run-dir>/claude-fix-prompt.md`.
    - Also check `<run-dir>/context-pack/wiring-graph.md` if any reader/writer asymmetries were flagged.
-4. **Fix in one batch:**
+4. **Fix in one batch** (only when readiness is `FIX_BEFORE_PR`; on `INCOMPLETE_REVIEW`, fix the failed stage or the uncovered material and run the review again):
    - Verify each confirmed/upgraded finding against the repository source.
    - Fix all valid root causes together, add regression tests, run lint/typecheck/tests, and commit.
-5. **Run the incremental recheck before pushing / marking PR ready:**
+5. **If you committed fixes in step 4, run the incremental recheck before pushing / marking PR ready** (skip it when readiness was `READY_FOR_PR`: with no fix commits there is nothing to recheck, and recheck refuses an unchanged HEAD):
    - `python .../deep_review.py recheck --prev "<run-dir>"`
    - Confirm all prior findings are `fixed` and `new_findings` is empty.
 6. **Optional — promote major invariants:** if the review uncovered a subtle repo-wide invariant worth remembering on future PRs, run:
