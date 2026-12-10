@@ -408,10 +408,25 @@ def adhoc_member(spec: str) -> Member:
 # Executable discovery & execution
 # --------------------------------------------------------------------------
 
+def strip_dot_slash(path: str) -> str:
+    """Normalize separators and drop leading "./" prefixes, keeping dot-directories.
+
+    str.lstrip("./") would turn ".claude/x" into "claude/x"; this does not.
+    """
+    return re.sub(r"^(?:\./)+", "", path.replace("\\", "/"))
+
+
 def find_cli(name: str, env: dict[str, str] | None = None) -> str | None:
     """Resolve a CLI executable, checking common per-user Windows locations."""
     if name == "ast-grep":
-        return shutil.which("ast-grep") or shutil.which("sg") or _windows_extra_cli("ast-grep", env)
+        found = shutil.which("ast-grep")
+        if found:
+            return found
+        if os.name == "nt":
+            # ast-grep's short alias. Only trusted on Windows: on Linux and WSL
+            # /usr/bin/sg is the shadow-utils set-group command.
+            return shutil.which("sg") or _windows_extra_cli("ast-grep", env)
+        return None
     found = shutil.which(name)
     if found:
         return found
@@ -966,6 +981,15 @@ def judge_recheck(code: int | None, text: str, err: str, head_sha: str) -> tuple
     answer = parse_answer(text, "prior_findings")
     if answer is None:
         return "failed", "answer has no complete JSON object with prior_findings", None
+    verdict = str(answer.get("verdict", "")).strip().lower()
+    if verdict not in VERDICTS:
+        return "failed", f"unknown verdict {verdict!r}", answer
+    not_reviewed = answer.get("not_reviewed")
+    if not isinstance(not_reviewed, list):
+        return "failed", "not_reviewed is missing or not a list", answer
+    if verdict == "incomplete":
+        why = "; ".join(str(x) for x in not_reviewed) or "no reason given"
+        return "failed", f"recheck incomplete: {why[:300]}", answer
     head_err = _check_reviewed_head(answer, head_sha)
     if head_err:
         return "failed", head_err, answer
@@ -976,12 +1000,25 @@ def judge_recheck(code: int | None, text: str, err: str, head_sha: str) -> tuple
         if not isinstance(item, dict):
             return "failed", "prior_findings entry is not an object", answer
         fid = item.get("id")
-        status = str(item.get("status", "")).lower()
+        status = str(item.get("status", "")).strip().lower()
         ev = item.get("evidence")
         if not (isinstance(fid, str) and fid.strip() and status in RECHECK_STATUSES and isinstance(ev, str) and ev.strip()):
             return "failed", "prior_findings entry lacks id, valid status (fixed/partial/unfixed), or evidence", answer
+        item["status"] = status  # callers compare case-sensitively
     new_findings = answer.get("new_findings", [])
     find_err = _validate_finding_list(new_findings)
     if find_err:
         return "failed", f"new_findings invalid: {find_err}", answer
+    all_fixed = all(item["status"] == "fixed" for item in prior)
+    if verdict == "clean" and (new_findings or not all_fixed):
+        return "failed", "verdict is clean but a prior finding is not fixed or new findings are listed", answer
+    if verdict == "clean" and not_reviewed:
+        why = "; ".join(str(x) for x in not_reviewed)
+        return "failed", f"verdict is clean but material was not reviewed: {why[:300]}", answer
     return "ok", "", answer
+
+
+def missing_recheck_ids(answer: dict | None, expected_ids: list[str]) -> list[str]:
+    """Prior finding IDs the recheck answer did not report on."""
+    got = {str(item.get("id", "")).strip() for item in (answer or {}).get("prior_findings") or [] if isinstance(item, dict)}
+    return [fid for fid in expected_ids if fid not in got]

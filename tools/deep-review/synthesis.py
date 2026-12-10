@@ -6,7 +6,7 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
-from drivers import Config, Member
+from drivers import Config, Member, strip_dot_slash
 from specialists import _pick_member
 
 SEVERITY_RANK = {"critical": 0, "major": 1, "minor": 2}
@@ -14,7 +14,7 @@ WORD_RE = re.compile(r"[a-z0-9_]{2,}")
 
 
 def _norm_file(path: str) -> str:
-    return path.replace("\\", "/").lstrip("./").lower()
+    return strip_dot_slash(path).lower()
 
 
 def _tokens(f: dict) -> set[str]:
@@ -123,14 +123,23 @@ def plan_verifiers(
             by_family["other"].append(c)
 
     jobs: list[tuple[str, Member, list[dict]]] = []
+    # A single-family candidate is only verified by another family. When the
+    # fallback lands on the reporting family, no job is planned: the
+    # candidates stay active as "unverified" rather than being self-confirmed.
     if by_family["codex"]:
         m = _pick_member(cfg, ["neon", "claude", "astra"], available, fallback=fallback, effort_override=effort_override)
-        jobs.append(("verify-by-neon", m, by_family["codex"]))
+        if m.cli != "codex":
+            jobs.append(("verify-by-neon", m, by_family["codex"]))
     if by_family["agy"]:
         m = _pick_member(cfg, ["astra", "claude", "neon"], available, fallback=fallback, effort_override=effort_override)
-        jobs.append(("verify-by-astra", m, by_family["agy"]))
+        if m.cli != "agy":
+            jobs.append(("verify-by-astra", m, by_family["agy"]))
     if by_family["other"]:
         m = _pick_member(cfg, ["astra", "neon", "claude"], available, fallback=fallback, effort_override=effort_override)
+        # Same rule for single-CLI candidates outside codex/agy (claude-only,
+        # copilot-only): never hand them back to the CLI that reported them.
+        by_family["other"] = [c for c in by_family["other"] if set(c.get("source_clis") or []) != {m.cli}]
+    if by_family["other"]:
         # Merge into existing verify-by-astra job if same member
         merged = False
         for idx, (jid, jm, jitems) in enumerate(jobs):
@@ -331,9 +340,21 @@ def render_claude_fix_prompt(run_data: dict) -> str:
     active = run_data["merged"]["active"]
     c = run_data["change"]
     if not active:
+        readiness = run_data["readiness"]
+        if readiness == "READY_FOR_PR":
+            return (
+                f"# No fixes needed for `{c['head_sha'][:12]}`\n\n"
+                f"Readiness: `{readiness}`. Proceed with PR creation / un-drafting.\n"
+            )
+        if readiness == "DRY_RUN":
+            return (
+                f"# Dry run for `{c['head_sha'][:12]}`: no review ran\n\n"
+                "No model was called, so there are no findings to fix. Do not treat this as a pass.\n"
+            )
         return (
-            f"# No fixes needed for `{c['head_sha'][:12]}`\n\n"
-            f"Readiness: `{run_data['readiness']}`. Proceed with PR creation / un-drafting.\n"
+            f"# Review incomplete for `{c['head_sha'][:12]}`\n\n"
+            f"Readiness: `{readiness}`. No findings were reported, but at least one specialist or verifier "
+            "failed (see summary.md). Fix the failed stage and run the review again before opening the PR.\n"
         )
 
     groups: dict[str, list[dict]] = {}

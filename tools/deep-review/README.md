@@ -23,7 +23,9 @@ On WSL / Linux / macOS use `python3`.
    - Parses `git diff` into structured hunks and detects risk signals (auth/permissions/crypto/SQL/billing/concurrency).
    - Extracts changed symbols (Python `ast`, `ast-grep` when installed, or regex fallback), SQL tables, and setting/env keys.
    - Maps cross-file external callers and flags **writer/reader asymmetries** (e.g., a setting key or SQL table written in one module while production reads a different key/table).
-   - Runs read-only static sweeps when installed (`ruff`, `gitleaks --redact`, `mypy`).
+   - Runs read-only static sweeps when installed (`ruff`, `gitleaks --redact`, `mypy`). The head is untrusted: mypy runs
+     with an empty trusted config (the repo's own `mypy.ini` / `[tool.mypy]` only opts in, so its plugins never load),
+     file names follow `--`, and a scanner that errors is reported as failed, never as zero findings.
    - Loads path-scoped invariants from the **base branch** copy of `.agents/review-learnings.toml`.
    - Clusters large multi-file diffs into subsystem shards so reviewer attention stays sharp.
 2. **Stage 2 — Parallel Specialist Fan-Out:**
@@ -69,6 +71,7 @@ Harvest invariants automatically (dry-run by default; add `--apply` to write):
 python tools/deep-review/deep_review.py harvest-learnings --repo /abs/path/to/repo --from-run /path/to/run-dir --apply
 
 # Harvest CodeRabbit learnings and resolved major findings from past GitHub PRs
+# (only comments authored by coderabbitai[bot] are read)
 python tools/deep-review/deep_review.py harvest-learnings --repo /abs/path/to/repo --from-prs owner/repo --prs 132,131,129 --apply
 ```
 

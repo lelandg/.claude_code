@@ -20,7 +20,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from drivers import MATERIAL, find_cli, git
+from drivers import MATERIAL, find_cli, git, strip_dot_slash
 
 LEARNINGS_PATH = ".agents/review-learnings.toml"
 
@@ -180,6 +180,27 @@ def parse_unified_diff(diff_text: str) -> list[ChangedFile]:
         if cur is None:
             continue
         cur_lines.append(line)
+        m = hunk_re.match(line)
+        if m:
+            flush_hunk()
+            cur_hunk = Hunk(
+                new_start=int(m.group(1)),
+                new_count=int(m.group(2)) if m.group(2) is not None else 1,
+                header=m.group(3).strip(),
+                text="",
+            )
+            hunk_lines = [line]
+            continue
+        if cur_hunk is not None:
+            # Inside a hunk every line is content: a "+++ x" here is an added
+            # line "++ x", never a file header, so it must not touch cur.path.
+            hunk_lines.append(line)
+            if line.startswith("+"):
+                cur.added_lines += 1
+            elif line.startswith("-"):
+                cur.removed_lines += 1
+            continue
+        # Extended headers: only between "diff --git" and the first hunk.
         if line.startswith("new file mode "):
             cur.status = "A"
         elif line.startswith("deleted file mode "):
@@ -193,23 +214,6 @@ def parse_unified_diff(diff_text: str) -> list[ChangedFile]:
             cur.path = _unquote_git_path(line[4:])
         elif line.startswith("--- ") and not line.startswith("--- /dev/null") and cur.status == "D":
             cur.path = _unquote_git_path(line[4:])
-        else:
-            m = hunk_re.match(line)
-            if m:
-                flush_hunk()
-                cur_hunk = Hunk(
-                    new_start=int(m.group(1)),
-                    new_count=int(m.group(2)) if m.group(2) is not None else 1,
-                    header=m.group(3).strip(),
-                    text="",
-                )
-                hunk_lines = [line]
-            elif cur_hunk is not None:
-                hunk_lines.append(line)
-                if line.startswith("+") and not line.startswith("+++"):
-                    cur.added_lines += 1
-                elif line.startswith("-") and not line.startswith("---"):
-                    cur.removed_lines += 1
     flush_file()
     return files
 
@@ -423,6 +427,7 @@ def _extract_with_ast_grep(target: Path, ext: str, ranges: list[tuple[int, int]]
             proc = subprocess.run(
                 [sg_exe, "run", "--lang", lang, "--pattern", pat, "--json=compact", str(target)],
                 capture_output=True,
+                stdin=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -479,9 +484,26 @@ def _extract_non_py_symbols(text: str, cf: ChangedFile, target: Path | None = No
     return res
 
 
+def contained_path(root: Path, rel: str) -> Path | None:
+    """Resolve rel under root; None when it is empty, absolute, or escapes root.
+
+    Changed-file paths come from an untrusted diff, so every join with the
+    snapshot tree goes through here before anything is read or copied.
+    """
+    if not rel or Path(rel).is_absolute() or re.match(r"^[A-Za-z]:|^[\\/]", rel):
+        return None
+    root_res = root.resolve()
+    target = (root_res / rel).resolve()
+    try:
+        target.relative_to(root_res)
+    except ValueError:
+        return None
+    return target
+
+
 def extract_symbols(tree: Path, changed_file: ChangedFile) -> ExtractedSymbols:
-    target = tree / changed_file.path
-    if not target.is_file():
+    target = contained_path(tree, changed_file.path)
+    if target is None or not target.is_file():
         res = ExtractedSymbols(path=changed_file.path)
         for h in changed_file.hunks:
             if h.header:
@@ -534,23 +556,28 @@ def _search_fixed(tree: Path, needle: str, max_hits: int = 30) -> list[tuple[str
             needle,
             ".",
         ]
-        proc = subprocess.run(
-            cmd,
-            cwd=tree,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=15,
-        )
-        for line in proc.stdout.splitlines():
-            parts = line.split(":", 2)
-            if len(parts) == 3 and parts[1].isdigit():
-                rel = parts[0].lstrip("./\\").replace("\\", "/")
-                hits.append((rel, int(parts[1]), parts[2].strip()[:140]))
-                if len(hits) >= max_hits:
-                    break
-        return hits
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=tree,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):
+            proc = None  # rg missing or timed out: fall back to the Python scan below
+        if proc is not None:
+            for line in proc.stdout.splitlines():
+                parts = line.split(":", 2)
+                if len(parts) == 3 and parts[1].isdigit():
+                    rel = strip_dot_slash(parts[0])
+                    hits.append((rel, int(parts[1]), parts[2].strip()[:140]))
+                    if len(hits) >= max_hits:
+                        break
+            return hits
 
     word_re = re.compile(r"\b" + re.escape(needle) + r"\b") if is_ident else None
     for p in _iter_repo_text_files(tree):
@@ -666,50 +693,75 @@ def build_wiring_graph(
     }
 
 
+def _tool_failure(proc: subprocess.CompletedProcess) -> str:
+    """One sanitized line saying why a scanner did not complete."""
+    why = (proc.stderr or "").strip().splitlines()
+    detail = why[-1][:200] if why else "no error text"
+    return f"failed (exit {proc.returncode}: {detail})"
+
+
 def run_static_sweep(tree: Path, changed_files: list[ChangedFile], enabled: bool = True) -> dict:
-    """Run available fast read-only linters/scanners on changed files."""
+    """Run available fast read-only linters/scanners on changed files.
+
+    The tree is an untrusted head snapshot: no scanner may load code or
+    executable settings from it, file names are passed after "--", and a
+    scanner that does not finish is reported as failed, never as clean.
+    """
     report: dict = {"enabled": enabled, "tools": {}, "diagnostics": []}
     if not enabled:
         return report
 
-    py_files = [cf.path for cf in changed_files if cf.path.endswith(".py") and (tree / cf.path).is_file()]
+    # Changed paths that resolve inside the snapshot, as clean relative paths.
+    tree_res = tree.resolve()
+    inside: list[tuple[ChangedFile, str]] = []
+    for cf in changed_files:
+        target = contained_path(tree, cf.path)
+        if target is not None and target.is_file():
+            inside.append((cf, target.relative_to(tree_res).as_posix()))
+    py_files = [rel for _cf, rel in inside if rel.endswith(".py")]
+
     ruff_exe = find_cli("ruff")
     if ruff_exe and py_files:
         try:
             proc = subprocess.run(
-                [ruff_exe, "check", "--no-fix", "--output-format", "json", *py_files],
+                [ruff_exe, "check", "--no-fix", "--output-format", "json", "--", *py_files],
                 cwd=tree,
                 capture_output=True,
+                stdin=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=30,
             )
-            diags = json.loads(proc.stdout) if proc.stdout.strip().startswith("[") else []
-            report["tools"]["ruff"] = f"{len(diags)} issue(s)"
-            for d in diags[:30]:
-                loc = d.get("location") or {}
-                report["diagnostics"].append(
-                    {
-                        "tool": "ruff",
-                        "code": d.get("code", ""),
-                        "file": d.get("filename", ""),
-                        "line": loc.get("row", 0),
-                        "message": d.get("message", ""),
-                    }
-                )
+            # ruff: 0 clean, 1 violations found, 2 config/usage error.
+            if proc.returncode not in (0, 1) or not proc.stdout.strip().startswith("["):
+                report["tools"]["ruff"] = _tool_failure(proc)
+            else:
+                diags = json.loads(proc.stdout)
+                report["tools"]["ruff"] = f"{len(diags)} issue(s)"
+                for d in diags[:30]:
+                    loc = d.get("location") or {}
+                    report["diagnostics"].append(
+                        {
+                            "tool": "ruff",
+                            "code": d.get("code", ""),
+                            "file": d.get("filename", ""),
+                            "line": loc.get("row", 0),
+                            "message": d.get("message", ""),
+                        }
+                    )
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
             report["tools"]["ruff"] = f"skipped ({exc})"
 
     gitleaks_exe = find_cli("gitleaks")
-    existing_changed = [cf.path for cf in changed_files if (tree / cf.path).is_file() and cf.status != "D"]
+    existing_changed = [rel for cf, rel in inside if cf.status != "D"]
     if gitleaks_exe and existing_changed:
         with tempfile.TemporaryDirectory(prefix="dr-gl-") as tmp:
             sub = Path(tmp)
             for rel in existing_changed:
-                dst = sub / rel
+                dst = sub / rel  # rel is normalized and contained, so dst stays in sub
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(tree / rel, dst)
+                shutil.copyfile(tree_res / rel, dst)
             rpt = sub / ".gl-report.json"
             try:
                 proc = subprocess.run(
@@ -727,58 +779,91 @@ def run_static_sweep(tree: Path, changed_files: list[ChangedFile], enabled: bool
                         "--redact",
                     ],
                     capture_output=True,
+                    stdin=subprocess.DEVNULL,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     timeout=30,
                 )
-                findings = json.loads(rpt.read_text(encoding="utf-8")) if rpt.is_file() else []
-                report["tools"]["gitleaks"] = f"{len(findings)} finding(s)"
-                for f in findings[:20]:
-                    # Never include Secret / Match text in the report
-                    report["diagnostics"].append(
-                        {
-                            "tool": "gitleaks",
-                            "code": f.get("RuleID", "secret"),
-                            "file": f.get("File", ""),
-                            "line": f.get("StartLine", 0),
-                            "message": f"Potential secret detected by rule {f.get('RuleID', 'unknown')} (value redacted)",
-                        }
-                    )
+                findings = json.loads(rpt.read_text(encoding="utf-8")) if rpt.is_file() else None
+                # gitleaks: 0 no leaks, 1 leaks found -- but fatal errors also
+                # exit 1, so exit 1 only counts with findings in the report.
+                if (
+                    not isinstance(findings, list)
+                    or proc.returncode not in (0, 1)
+                    or (proc.returncode == 1 and not findings)
+                ):
+                    report["tools"]["gitleaks"] = _tool_failure(proc)
+                else:
+                    report["tools"]["gitleaks"] = f"{len(findings)} finding(s)"
+                    for f in findings[:20]:
+                        # Never include Secret / Match text in the report
+                        report["diagnostics"].append(
+                            {
+                                "tool": "gitleaks",
+                                "code": f.get("RuleID", "secret"),
+                                "file": f.get("File", ""),
+                                "line": f.get("StartLine", 0),
+                                "message": f"Potential secret detected by rule {f.get('RuleID', 'unknown')} (value redacted)",
+                            }
+                        )
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
                 report["tools"]["gitleaks"] = f"skipped ({exc})"
 
     mypy_exe = find_cli("mypy")
+    pyproject = tree / "pyproject.toml"
     has_mypy_cfg = (tree / "mypy.ini").is_file() or (
-        (tree / "pyproject.toml").is_file() and "[tool.mypy]" in (tree / "pyproject.toml").read_text(encoding="utf-8", errors="replace")
+        pyproject.is_file() and "[tool.mypy]" in pyproject.read_text(encoding="utf-8", errors="replace")
     )
     if mypy_exe and py_files and has_mypy_cfg:
-        try:
-            proc = subprocess.run(
-                [mypy_exe, "--no-color-output", "--follow-imports=silent", *py_files[:20]],
-                cwd=tree,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=30,
-            )
-            lines = [ln for ln in proc.stdout.splitlines() if ": error:" in ln][:20]
-            report["tools"]["mypy"] = f"{len(lines)} error(s)"
-            for ln in lines:
-                parts = ln.split(":", 3)
-                if len(parts) >= 4:
-                    report["diagnostics"].append(
-                        {
-                            "tool": "mypy",
-                            "code": "type-error",
-                            "file": parts[0].strip(),
-                            "line": int(parts[1]) if parts[1].strip().isdigit() else 0,
-                            "message": parts[3].strip(),
-                        }
-                    )
-        except (OSError, subprocess.SubprocessError) as exc:
-            report["tools"]["mypy"] = f"skipped ({exc})"
+        # The repo's own mypy config is only the opt-in signal. It is never
+        # loaded: its plugins and python_executable settings would run
+        # head-controlled code on this machine. A trusted empty config does.
+        with tempfile.TemporaryDirectory(prefix="dr-mypy-") as tmp:
+            trusted_cfg = Path(tmp) / "mypy.ini"
+            trusted_cfg.write_text("[mypy]\n", encoding="utf-8")
+            try:
+                proc = subprocess.run(
+                    [
+                        mypy_exe,
+                        "--config-file",
+                        str(trusted_cfg),
+                        "--cache-dir",
+                        str(Path(tmp) / "cache"),
+                        "--no-color-output",
+                        "--follow-imports=silent",
+                        "--ignore-missing-imports",
+                        "--",
+                        *py_files[:20],
+                    ],
+                    cwd=tree,
+                    capture_output=True,
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=30,
+                )
+                # mypy: 0 clean, 1 type errors, 2 crash or usage error.
+                if proc.returncode not in (0, 1):
+                    report["tools"]["mypy"] = _tool_failure(proc)
+                else:
+                    lines = [ln for ln in proc.stdout.splitlines() if ": error:" in ln][:20]
+                    report["tools"]["mypy"] = f"{len(lines)} error(s)"
+                    for ln in lines:
+                        parts = ln.split(":", 3)
+                        if len(parts) >= 4:
+                            report["diagnostics"].append(
+                                {
+                                    "tool": "mypy",
+                                    "code": "type-error",
+                                    "file": parts[0].strip(),
+                                    "line": int(parts[1]) if parts[1].strip().isdigit() else 0,
+                                    "message": parts[3].strip(),
+                                }
+                            )
+            except (OSError, subprocess.SubprocessError) as exc:
+                report["tools"]["mypy"] = f"skipped ({exc})"
 
     return report
 

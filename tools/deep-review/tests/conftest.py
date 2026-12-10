@@ -123,13 +123,13 @@ def verifier_reply(head: str, verified=None) -> str:
     return "```json\n" + json.dumps(payload) + "\n```\n"
 
 
-def recheck_reply(head: str, prior_findings=None, new_findings=None, verdict: str = "clean") -> str:
+def recheck_reply(head: str, prior_findings=None, new_findings=None, verdict: str = "clean", not_reviewed=None) -> str:
     payload = {
         "verdict": verdict,
         "reviewed_head": head,
         "prior_findings": prior_findings or [],
         "new_findings": new_findings or [],
-        "not_reviewed": [],
+        "not_reviewed": not_reviewed or [],
         "summary": "rechecked",
     }
     return "```json\n" + json.dumps(payload) + "\n```\n"

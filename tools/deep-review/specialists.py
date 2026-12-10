@@ -156,7 +156,10 @@ def plan_specialists(
 
     tasks: list[SpecialistTask] = []
 
-    if docs_only:
+    # The docs-only shortcut is what "auto" picks for a docs/rules change
+    # (choose_profile returns "fast"). An explicit --profile standard, deep or
+    # security on the same change gets the full set it asked for.
+    if docs_only and profile == "fast":
         tasks.append(
             SpecialistTask(
                 task_id="contracts-docs",
@@ -209,8 +212,9 @@ def plan_specialists(
     )
     if profile == "security":
         neon_sec = pick(["neon-x", "neon@xhigh", "claude", "astra-x"])
-        # Ensure second pass uses a distinct model/member if possible
-        if neon_sec.cli != tasks[0].member.cli or len(custom_pool) != 1:
+        # A second pass is only worth running on a different model.
+        first = tasks[0].member
+        if (neon_sec.cli, neon_sec.model) != (first.cli, first.model):
             tasks.append(
                 SpecialistTask(
                     task_id="security-neon",

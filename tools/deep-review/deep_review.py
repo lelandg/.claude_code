@@ -40,6 +40,7 @@ from drivers import (  # noqa: E402
     find_cli,
     find_config,
     judge_recheck,
+    missing_recheck_ids,
     judge_specialist,
     judge_verifier,
     load_config,
@@ -394,8 +395,14 @@ def run_recheck(
     else:
         with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
             raw = list(pool.map(lambda j: _run_job(j, judge_recheck, head_sha, runner), jobs))
+        expected_ids = [str(f.get("id", "")) for f in prior_active if f.get("id")]
         for res in raw:
             ans = res.pop("answer") or {}
+            if res["status"] == "ok":
+                missing = missing_recheck_ids(ans, expected_ids)
+                if missing:
+                    res["status"] = "failed"
+                    res["detail"] = f"prior finding(s) not reported: {', '.join(missing)}"
             res["verdict"] = str(ans.get("verdict", "")).lower() or None if res["status"] == "ok" else None
             res["prior_findings"] = ans.get("prior_findings") if res["status"] == "ok" else None
             res["new_findings"] = ans.get("new_findings") if res["status"] == "ok" else None
@@ -451,6 +458,9 @@ def _toml_str(value: str) -> str:
     return f'"{escaped}"'
 
 
+CODERABBIT_LOGIN = "coderabbitai[bot]"
+
+
 def parse_coderabbit_comments_for_learnings(comments: list[dict], pr_num: int) -> list[dict]:
     """Extract learnings blocks and major resolved findings from GitHub PR comment dicts."""
     out: list[dict] = []
@@ -460,6 +470,11 @@ def parse_coderabbit_comments_for_learnings(comments: list[dict], pr_num: int) -
     )
     major_re = re.compile(r"\*\*(?:Critical|Major)\*\*\s*·\s*\*\*[^*]+\*\*[\s\S]{0,200}?\n\n\*\*([^*\n]+)\*\*", re.M)
     for c in comments:
+        # Anyone can comment on a public PR: only CodeRabbit's own comments
+        # may become learnings, or a stranger could seed future review prompts.
+        login = str((c.get("user") or {}).get("login", ""))
+        if login != CODERABBIT_LOGIN:
+            continue
         body = str(c.get("body", ""))
         path = str(c.get("path", "")).strip()
         for m in block_re.finditer(body):
@@ -493,7 +508,7 @@ def _fetch_pr_comments_via_gh(owner_repo: str, pr_nums: list[int], limit: int) -
     out: list[tuple[int, list[dict]]] = []
     for num in pr_nums:
         proc = subprocess.run(
-            [gh_exe, "api", f"repos/{owner_repo}/pulls/{num}/comments", "--paginate"],
+            [gh_exe, "api", f"repos/{owner_repo}/pulls/{num}/comments", "--paginate", "--slurp"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -502,9 +517,10 @@ def _fetch_pr_comments_via_gh(owner_repo: str, pr_nums: list[int], limit: int) -
         )
         if proc.returncode != 0:
             raise DeepReviewError(f"gh api failed for PR #{num}: {proc.stderr.strip()}")
-        data = json.loads(proc.stdout)
-        if isinstance(data, list):
-            out.append((num, data))
+        # --slurp wraps every page in one outer array: [[page1...], [page2...]]
+        pages = json.loads(proc.stdout)
+        if isinstance(pages, list):
+            out.append((num, [c for page in pages if isinstance(page, list) for c in page]))
     return out
 
 
