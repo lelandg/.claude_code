@@ -442,8 +442,12 @@ def run_recheck(
         "prior_coverage_gaps": prior_coverage_gaps(prev_summary)
         + scope_gaps(
             prev_summary,
-            [f.path for f in parse_unified_diff((out / "change.diff").read_text(encoding="utf-8", errors="surrogateescape"))],
-            [f.path for f in parse_unified_diff(delta.decode("utf-8", "surrogateescape"))],
+            change["base_sha"],
+            # Decoded as the context pack decodes diffs (errors="replace"), so a
+            # path matches its record from the earlier run, and no lone
+            # surrogate reaches the path unquoting.
+            [f.path for f in parse_unified_diff((out / "change.diff").read_text(encoding="utf-8", errors="replace"))],
+            [f.path for f in parse_unified_diff(delta.decode("utf-8", "replace"))],
         ),
     }
     md_lines = [

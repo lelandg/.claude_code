@@ -270,18 +270,28 @@ def prior_coverage_gaps(prev_summary: dict) -> list[str]:
     return gaps + coverage_gaps(specialists, prev_summary.get("change"))
 
 
-def scope_gaps(prev_summary: dict, full_paths: list[str], delta_paths: list[str]) -> list[str]:
-    """Files in the current branch diff that no review has covered.
+def scope_gaps(
+    prev_summary: dict, merge_base: str, full_paths: list[str], delta_paths: list[str]
+) -> list[str]:
+    """What the current branch diff holds that no review covered.
 
-    A rewritten branch can bring a file into scope that the earlier run's diff
-    did not include. If the fix delta does not touch it either, neither review
-    saw it.
+    With the same merge base, the current diff is exactly the earlier diff plus
+    the fix delta, so the two reviews cover it line for line. A moved merge base
+    (the branch was rebased onto or merged with its base) breaks that: changes
+    can enter scope inside files either review saw, so only a full rerun can
+    establish coverage. Paths are compared exactly as git gave them.
     """
-    prior = {_norm_file(f.get("path", "")) for f in (prev_summary.get("context_pack") or {}).get("changed_files") or []}
-    seen = prior | {_norm_file(p) for p in delta_paths}
+    prev_base = (prev_summary.get("change") or {}).get("base_sha")
+    if prev_base and prev_base != merge_base:
+        return [
+            f"scope: the merge base moved ({prev_base[:12]} -> {merge_base[:12]}); "
+            "a recheck covers only the fix delta, so run the full review again"
+        ]
+    prior = {f.get("path", "") for f in (prev_summary.get("context_pack") or {}).get("changed_files") or []}
+    seen = prior | set(delta_paths)
     return [
         f"scope: {p} is in the current diff but was in neither the earlier run's diff nor the fix delta"
-        for p in sorted({_norm_file(p) for p in full_paths} - seen)
+        for p in sorted(set(full_paths) - seen)
     ]
 
 

@@ -637,7 +637,16 @@ def test_harvest_keeps_learnings_file_valid_with_control_characters(tmp_path: Pa
 
 
 def test_scope_gaps_flag_files_no_review_covered():
-    prev = {"context_pack": {"changed_files": [{"path": "app/a.py"}, {"path": "app/b.py"}]}}
-    gaps = synthesis.scope_gaps(prev, ["app/a.py", "app/b.py", "app/new.py", "./app/c.py"], ["app/c.py"])
+    mb = "a" * 40
+    prev = {"change": {"base_sha": mb}, "context_pack": {"changed_files": [{"path": "app/a.py"}, {"path": "app/b.py"}]}}
+    gaps = synthesis.scope_gaps(prev, mb, ["app/a.py", "app/b.py", "app/new.py", "app/c.py"], ["app/c.py"])
     assert len(gaps) == 1 and "app/new.py" in gaps[0]
-    assert synthesis.scope_gaps(prev, ["app/a.py"], []) == []
+    assert synthesis.scope_gaps(prev, mb, ["app/a.py"], []) == []
+    # Paths compare exactly: a literal backslash name is a different file.
+    assert synthesis.scope_gaps(prev, mb, ["app\\a.py"], []) != []
+
+
+def test_scope_gaps_require_full_rerun_when_merge_base_moves():
+    prev = {"change": {"base_sha": "a" * 40}, "context_pack": {"changed_files": [{"path": "app/a.py"}]}}
+    gaps = synthesis.scope_gaps(prev, "b" * 40, ["app/a.py"], ["app/a.py"])
+    assert len(gaps) == 1 and "merge base moved" in gaps[0]
