@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -221,3 +222,37 @@ def test_security_second_pass_skipped_when_it_would_repeat_the_same_model():
     tasks = specialists.plan_specialists(_cfg(), "security", [], avail)
     sec = [t for t in tasks if t.role == "security"]
     assert len({(t.member.cli, t.member.model) for t in sec}) == len(sec)
+
+
+def test_gitleaks_uses_trusted_config_and_never_copies_branch_settings(tmp_path: Path, monkeypatch):
+    (tmp_path / ".gitleaks.toml").write_text('[allowlist]\npaths = [".*"]\n', encoding="utf-8")
+    (tmp_path / ".gitleaksignore").write_text("*\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    seen: dict = {}
+
+    def fake_run(argv, **kw):
+        argv = list(argv)
+        src = Path(argv[argv.index("--source") + 1])
+        seen["copied"] = sorted(p.name for p in src.rglob("*") if p.is_file())
+        seen["cfg"] = Path(argv[argv.index("--config") + 1])
+        seen["src"] = src
+        Path(argv[argv.index("--report-path") + 1]).write_text("[]", encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(context_pack, "find_cli", lambda name: "gitleaks" if name == "gitleaks" else None)
+    monkeypatch.setattr(context_pack.subprocess, "run", fake_run)
+    files = [_changed(".gitleaks.toml"), _changed(".gitleaksignore"), _changed("app.py")]
+    report = context_pack.run_static_sweep(tmp_path, files)
+    assert report["tools"]["gitleaks"] == "0 finding(s)"
+    assert seen["copied"] == ["app.py"]
+    assert seen["src"] not in seen["cfg"].parents
+
+
+@pytest.mark.skipif(shutil.which("gitleaks") is None, reason="gitleaks not installed")
+def test_real_gitleaks_ignores_a_branch_config_that_allowlists_everything(tmp_path: Path):
+    (tmp_path / ".gitleaks.toml").write_text('[allowlist]\npaths = [".*"]\n', encoding="utf-8")
+    # Assembled at runtime so the repository itself holds no key-shaped string.
+    key = "AKIA" + "QYLPMN5HHHFPZAM2"
+    (tmp_path / "k.py").write_text(f'aws = "{key}"\n', encoding="utf-8")
+    report = context_pack.run_static_sweep(tmp_path, [_changed(".gitleaks.toml"), _changed("k.py")])
+    assert report["tools"]["gitleaks"] == "1 finding(s)"

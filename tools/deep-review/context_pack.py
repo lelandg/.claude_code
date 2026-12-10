@@ -23,6 +23,7 @@ from pathlib import Path
 from drivers import MATERIAL, find_cli, git, strip_dot_slash
 
 LEARNINGS_PATH = ".agents/review-learnings.toml"
+GITLEAKS_SETTINGS_FILES = {".gitleaks.toml", ".gitleaksignore"}
 
 SECURITY_RE = re.compile(
     r"\b(?:auth|login|token|secret|perm(?:ission)?s?|access|grant|visibility|acl|rbac|"
@@ -757,12 +758,23 @@ def run_static_sweep(tree: Path, changed_files: list[ChangedFile], enabled: bool
     existing_changed = [rel for cf, rel in inside if cf.status != "D"]
     if gitleaks_exe and existing_changed:
         with tempfile.TemporaryDirectory(prefix="dr-gl-") as tmp:
-            sub = Path(tmp)
+            # Scan source and trusted settings live side by side, never mixed:
+            # gitleaks reads <source>/.gitleaks.toml when no --config is given,
+            # and a .gitleaksignore next to the files, so a branch could
+            # otherwise switch off the rules that would catch its own secrets.
+            sub = Path(tmp) / "src"
+            trusted = Path(tmp) / "trusted"
+            sub.mkdir()
+            trusted.mkdir()
+            trusted_cfg = trusted / "gitleaks.toml"
+            trusted_cfg.write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
             for rel in existing_changed:
+                if rel.rsplit("/", 1)[-1].lower() in GITLEAKS_SETTINGS_FILES:
+                    continue  # settings, not scan material; see above
                 dst = sub / rel  # rel is normalized and contained, so dst stays in sub
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(tree_res / rel, dst)
-            rpt = sub / ".gl-report.json"
+            rpt = trusted / "report.json"
             try:
                 proc = subprocess.run(
                     [
@@ -771,6 +783,10 @@ def run_static_sweep(tree: Path, changed_files: list[ChangedFile], enabled: bool
                         "--no-git",
                         "--source",
                         str(sub),
+                        "--config",
+                        str(trusted_cfg),
+                        "--gitleaks-ignore-path",
+                        str(trusted),
                         "--report-format",
                         "json",
                         "--report-path",
@@ -778,6 +794,7 @@ def run_static_sweep(tree: Path, changed_files: list[ChangedFile], enabled: bool
                         "--no-banner",
                         "--redact",
                     ],
+                    cwd=trusted,
                     capture_output=True,
                     stdin=subprocess.DEVNULL,
                     text=True,
