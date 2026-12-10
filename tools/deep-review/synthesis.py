@@ -270,6 +270,21 @@ def prior_coverage_gaps(prev_summary: dict) -> list[str]:
     return gaps + coverage_gaps(specialists, prev_summary.get("change"))
 
 
+def scope_gaps(prev_summary: dict, full_paths: list[str], delta_paths: list[str]) -> list[str]:
+    """Files in the current branch diff that no review has covered.
+
+    A rewritten branch can bring a file into scope that the earlier run's diff
+    did not include. If the fix delta does not touch it either, neither review
+    saw it.
+    """
+    prior = {_norm_file(f.get("path", "")) for f in (prev_summary.get("context_pack") or {}).get("changed_files") or []}
+    seen = prior | {_norm_file(p) for p in delta_paths}
+    return [
+        f"scope: {p} is in the current diff but was in neither the earlier run's diff nor the fix delta"
+        for p in sorted({_norm_file(p) for p in full_paths} - seen)
+    ]
+
+
 def compute_readiness(
     specialist_results: list[dict], verifier_results: list[dict], merged: dict, change: dict | None = None
 ) -> str:

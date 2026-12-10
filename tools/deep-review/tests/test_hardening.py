@@ -634,3 +634,10 @@ def test_harvest_keeps_learnings_file_valid_with_control_characters(tmp_path: Pa
     data = tomllib.loads(target.read_text(encoding="utf-8"))
     assert data["learnings"][0]["summary"] == "keep\x1bthis\nexact"
     assert res["total"] == 1
+
+
+def test_scope_gaps_flag_files_no_review_covered():
+    prev = {"context_pack": {"changed_files": [{"path": "app/a.py"}, {"path": "app/b.py"}]}}
+    gaps = synthesis.scope_gaps(prev, ["app/a.py", "app/b.py", "app/new.py", "./app/c.py"], ["app/c.py"])
+    assert len(gaps) == 1 and "app/new.py" in gaps[0]
+    assert synthesis.scope_gaps(prev, ["app/a.py"], []) == []

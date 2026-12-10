@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from context_pack import LEARNINGS_PATH, generate_context_pack  # noqa: E402
+from context_pack import LEARNINGS_PATH, generate_context_pack, parse_unified_diff  # noqa: E402
 from drivers import (  # noqa: E402
     DRIVERS,
     EXIT_ERROR,
@@ -65,6 +65,7 @@ from synthesis import (  # noqa: E402
     keep_assigned_decisions,
     merge_verification,
     prior_coverage_gaps,
+    scope_gaps,
     plan_verifiers,
     render_claude_fix_prompt,
     render_summary_md,
@@ -438,7 +439,12 @@ def run_recheck(
         "snapshot_skipped": list(change.get("snapshot_skipped") or []),
         # What the earlier run never reviewed. A recheck covers only the fix
         # delta, so it cannot pass while these stand: rerun the full review.
-        "prior_coverage_gaps": prior_coverage_gaps(prev_summary),
+        "prior_coverage_gaps": prior_coverage_gaps(prev_summary)
+        + scope_gaps(
+            prev_summary,
+            [f.path for f in parse_unified_diff((out / "change.diff").read_text(encoding="utf-8", errors="surrogateescape"))],
+            [f.path for f in parse_unified_diff(delta.decode("utf-8", "surrogateescape"))],
+        ),
     }
     md_lines = [
         f"# Deep Review Recheck: `{prev_head[:12]}..{head_sha[:12]}`",
