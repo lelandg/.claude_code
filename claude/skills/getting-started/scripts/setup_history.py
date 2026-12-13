@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import shutil
@@ -161,6 +162,7 @@ def ensure_repo(history: Path) -> None:
         git(history, "init", "-q")
         git(history, "config", "user.name", "setup-history")
         git(history, "config", "user.email", "setup-history@localhost")
+        git(history, "config", "setup-history.localOnly", "true")  # new-repo adopt refuses this repo
         (history / "README.md").write_text(
             "Private undo log for /getting-started apply. Never push this repository.\n",
             encoding="utf-8")
@@ -241,15 +243,24 @@ def snapshot(plan_path: Path, change_id: str, home: Path, history: Path) -> int:
     if change is None:
         raise PlanError(f"change {change_id!r} is not in the plan; only planned changes can be applied")
     ensure_repo(history)
-    n = _next_number(history)
     files = [str(check_file_allowed(f, home, history)) for f in change.get("files", [])]
+    # A file stays reserved while a change to it is unfinished, so two sessions
+    # cannot interleave writes and record each other's work as their own.
+    mine = {os.path.normcase(f) for f in files}
+    for other in history_list(history):
+        if other["status"] == "started" and mine & {os.path.normcase(f) for f in other["files"]}:
+            raise PlanError(f"#{other['n']} ({other['entry']}) is still in progress on the same files; "
+                            "finish or undo it first")
+    n = _next_number(history)
     try:
         existed = _copy_state(files, _entry_dir(history, n) / "before")
     except OSError as exc:
         shutil.rmtree(_entry_dir(history, n), ignore_errors=True)
         raise PlanError(f"could not copy the files for #{n}: {exc}; nothing was recorded") from exc
     manifest = {
-        "n": n, "id": change_id, "home": str(_resolved(home)), "entry": change["entry"], "kind": change.get("kind", ""),
+        "n": n, "id": change_id, "home": str(_resolved(home)),
+        "plan": str(Path(plan_path).resolve()),
+        "plan_sha256": hashlib.sha256(Path(plan_path).read_bytes()).hexdigest(), "entry": change["entry"], "kind": change.get("kind", ""),
         "risk": str(change["risk"]).strip().lower().replace(" ", "-"), "files": files, "existed_before": existed,
         "commands": change.get("commands", []), "verify": change.get("verify", ""),
         "status": "started", "started": _now(),

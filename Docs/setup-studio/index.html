@@ -285,7 +285,9 @@ fetch('inventory.json').then(r=>r.json()).then(d=>{
       // This browser's saved plan belongs to whoever saved it: never carry another account's plan over.
       if(localOwner&&localOwner!==id){Object.assign(S,{subs:['claude'],plat:'windows',lvl:0,plan:[]});hist=[];redo=[];edited=false}
       db=d;uid=id;localOwner=id;
-      if(edited){persist();render()} // edits made while the account loaded win over the older saved plan
+      if(edited){ // edits made while the account loaded win over the older saved plan; their events go to the account too
+        for(const ev of hist)if(ev.at)db.doc(`data/users/${uid}/lists/history/h${ev.at}`).set(ev).catch(()=>{});
+        persist();render()}
       else{
         const s=await db.doc(`data/users/${uid}/state`).get();
         const h=await db.collection(`data/users/${uid}/lists/history`).orderBy('at','desc').limit(50).get();

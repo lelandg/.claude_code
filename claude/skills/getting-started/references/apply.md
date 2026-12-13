@@ -38,10 +38,14 @@ ran. It never runs a plan's commands. You do that, one at a time, after a yes.
    files it will write (`files`), the commands (`commands`) and a check that
    proves it worked (`verify`). Read `references/catalog.md` and the tool's own
    docs; never guess a command.
-2. **Save it** as `~/.claude-setup-history/plans/<YYYY-MM-DD-HHMM>.json`
-   (schema below) and run
+2. **Save it** as `~/.claude-setup-history/plans/<YYYY-MM-DD-HHMMSS>-<4 random hex>.json`
+   (schema below), a new file that no other session will pick, and run
    `setup_history.py validate <plan>`. Fix or drop anything it refuses and
-   tell them what you dropped and why.
+   tell them what you dropped and why. Once they have approved it, do not
+   edit that file: each snapshot records the plan's checksum, so a later
+   change shows. To change the plan, save a new file and show it again.
+   Only one change to a file can be in progress at a time; `snapshot`
+   refuses a second until the first is `done` or undone.
 3. **Show the whole plan once**, as a short table: change, what it does for
    them, risk, files, commands. Risk in their words: *adds instructions* (text
    Claude reads), *installs or connects* (new software or an account link),

@@ -104,6 +104,17 @@ def _git(*args):
     subprocess.run(["git", *args], check=True, capture_output=True)
 
 
+@pytest.mark.parametrize("name,marked", [(".claude-setup-history", False), ("undo-log", True)])
+def test_adopt_refuses_the_setup_history(nr, tmp_path, name, marked):
+    repo = tmp_path / name
+    _git("init", "-q", str(repo))
+    if marked:
+        _git("-C", str(repo), "config", "setup-history.localOnly", "true")
+    args = argparse.Namespace(path=str(repo), name=None, public=False, apply=False)
+    with pytest.raises(SystemExit, match="undo log"):
+        nr.cmd_adopt(args)
+
+
 def test_adopt_refuses_a_subfolder_of_a_repo(nr, tmp_path):
     repo = tmp_path / "outer"
     sub = repo / "inner"

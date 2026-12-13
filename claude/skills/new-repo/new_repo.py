@@ -381,6 +381,10 @@ def cmd_adopt(a):
         sys.exit(f"refused: {path} is not a git repository")
     if Path(top).resolve() != path:
         sys.exit(f"refused: {path} is inside the repository at {top}. Adopt that folder instead.")
+    c, local_only = run(["git", "-C", str(path), "config", "--get", "setup-history.localOnly"])
+    if path.name == ".claude-setup-history" or local_only.strip() == "true":
+        sys.exit(f"refused: {path} is the private undo log of /getting-started apply. "
+                 "It holds copies of config files and must stay on this machine.")
     repo = full_name(a.name or path.name)  # the folder's own name unless told otherwise
     vis = "public" if a.public else "private"
     c, remotes = run(["git", "-C", str(path), "remote"])

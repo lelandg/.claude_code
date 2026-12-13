@@ -59,6 +59,34 @@ def test_second_writer_is_refused(env, tmp_path, capsys):
     assert not Path(str(history) + ".lock").exists()
 
 
+def test_unfinished_change_reserves_its_files(env, tmp_path):
+    home, history = env
+    plan = write_plan(tmp_path, [change("c1"), change("c2"), change("c3", files=["~/.claude/other.md"])])
+    n1 = sh.snapshot(plan, "c1", home, history)
+    with pytest.raises(sh.PlanError, match="still in progress"):
+        sh.snapshot(plan, "c2", home, history)
+    sh.snapshot(plan, "c3", home, history)  # different file: fine
+    sh.done(n1, "applied", history)
+    sh.snapshot(plan, "c2", home, history)
+
+
+def test_snapshot_records_the_plan_it_came_from(env, tmp_path):
+    import hashlib
+    home, history = env
+    plan = write_plan(tmp_path, [change()])
+    n = sh.snapshot(plan, "c1", home, history)
+    m = sh.history_list(history)[n - 1]
+    assert m["plan_sha256"] == hashlib.sha256(plan.read_bytes()).hexdigest()
+
+
+def test_history_is_marked_local_only(env):
+    _, history = env
+    sh.ensure_repo(history)
+    out = subprocess.run(["git", "-C", str(history), "config", "--get", "setup-history.localOnly"],
+                         capture_output=True, text=True, env=sh.git_env())
+    assert out.stdout.strip() == "true"
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
 def test_history_is_owner_only(env):
     _, history = env

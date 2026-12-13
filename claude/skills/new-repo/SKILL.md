@@ -37,7 +37,7 @@ part so none of it is skipped. Rules it implements: rules 5 and 6 under
 |---|---|
 | A standalone website or web app | `create OWNER/NAME --kind site` (clones under `Web/` in the root). |
 | Anything else: tool, library, service, desktop app, scripts | `create OWNER/NAME` |
-| A local folder that is already a git repo with no remote | `adopt PATH` |
+| A local folder that is already a git repo with no remote | `adopt PATH` (never `~/.claude-setup-history`: that undo log stays local, and `adopt` refuses it) |
 | An existing GitHub repo, "does it have the setup?" | `check OWNER/NAME` |
 
 A bare `NAME` goes to the default owner. If the user did not say which owner
