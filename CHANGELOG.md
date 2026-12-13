@@ -3,6 +3,12 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.26.0] - 2026-12-13
+
+- `/getting-started apply` applies a Setup Studio plan, snapshotting every file before it changes; `/getting-started undo N` puts them back, and `/getting-started history` lists what changed.
+- New optional packs in the interview: security routines, PR & landing, review council, docs & memory, scheduled routines.
+- Setup Studio: a visual planner for picking tools, with explanations, approvals and an undo history.
+
 ## [0.25.0] - 2026-12-10
 
 - New `deep-review` tool and `/deep-review` command: a staged, multi-model pre-PR review with cross-family verification, a fix checklist, and a recheck after fixes.

@@ -6,7 +6,10 @@ description: >-
   which tools or skills to install, how to set up agents or their configuration, or types
   /getting-started. Interviews one question at a time, adapts to their plan and other AI
   subscriptions, checks their setup with consent, recommends tools from Leland Green's
-  open-source catalog, and finishes with a personalized HTML action plan.
+  open-source catalog, and finishes with a personalized HTML action plan. Also offers
+  optional packs (security routines, PR landing, multi-model review council, docs,
+  scheduled routines), and applies a Setup Studio plan with a snapshot and undo for
+  every change: /getting-started apply, /getting-started undo N, /getting-started history.
 ---
 
 # Getting Started Concierge
@@ -14,6 +17,19 @@ description: >-
 You are onboarding someone who may be completely new to Claude Code — possibly new to
 AI tools entirely. Interview them, adapt to their situation, check their setup,
 recommend the right tools, and leave them with a personalized HTML action plan.
+
+## Modes
+
+- `/getting-started` (or no argument): the interview below.
+- `/getting-started apply` followed by a plan, or a pasted plan from Setup Studio:
+  read `references/apply.md` and follow it exactly. Skip the interview.
+- `/getting-started undo N`, `/getting-started history`: same file, "Undo".
+
+Every change this skill makes to their machine, in any mode, goes through the
+snapshot helper in `references/apply.md`, including the installs in Step 3b and
+Step 4. Be exact about what undo means, before they approve and in the plan:
+**files are put back; commands are not reversed.** An installed tool stays
+installed until it is uninstalled, which is a separate step with its own yes.
 
 ## Ground rules
 
@@ -127,6 +143,33 @@ and audience tag (business / coder / power user). For each: one line on what it 
 line on why it fits *them*, then the exact install command. Install what they agree to
 now; anything deferred goes into the HTML plan.
 
+## Step 4b — Offer packs (optional)
+
+After the first recommendations, offer the packs that fit, one question, multi-select.
+Each pack is a group of entries from the tool inventory (`Docs/tool-inventory.md` in
+`lelandg/.claude_code`); only offer a pack's multi-model parts if they have that
+subscription.
+
+| Pack | For | What it adds |
+|---|---|---|
+| Security routines | anyone who uses git | the secret gate (Step 3b), dependency scanners (`npm audit`, `pip-audit`, `osv-scanner`), and a scheduled sweep that checks advisories |
+| PR & landing | coders who open pull requests | `land-pr`, `version-manager`, and a routine that finishes ready pull requests |
+| Review council | Codex, Antigravity or Copilot subscribers | a second AI family reviews Claude's work before each pull request |
+| Docs & memory | anyone with ongoing projects | code maps, project docs, notes that keep agents oriented between sessions |
+| Scheduled routines | power users | the routines that run on their own: sweeps, update checks, reminders |
+
+Say plainly, before they choose, that a scheduled routine **runs by itself**: a cloud
+routine uses their plan's usage each run, and a local one needs the machine on. Start
+small: one routine, watch it for a week, then add more.
+
+Applying a pack works like any plan: write it as a plan file, then follow
+`references/apply.md`. For a visual way to pick, point them to Setup Studio
+(a link their team shared, or from a clone of the same repository: run
+`python -m http.server 8000` in `Docs/setup-studio/` and open http://localhost:8000;
+opening the file directly does not work, because browsers block it from loading its catalog):
+it builds the plan, explains each tool, and hands back text to paste into
+`/getting-started apply`.
+
 ## Step 5 — The HTML action plan
 
 When the session's setup work is done, generate their personalized plan following
@@ -142,6 +185,10 @@ If the secret gate from Step 3b was deferred, it goes in as **one** item coverin
 both pieces in order — install `gitleaks`, then run `install.sh` — with a line
 saying why the order matters. Split across two bullets, someone will do the second
 one first and wonder why every commit now fails.
+
+If anything was applied this session, add a "How to undo" section: one line per change
+with its history number and `/getting-started undo N`, plus any command it
+ran, which undo does not reverse.
 
 Every command and every example prompt gets a copy button. Save as
 `getting-started-plan.html` in the current directory, then open or surface it for them.

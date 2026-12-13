@@ -97,6 +97,11 @@ Moved from `~/.config/agents/AGENTS.md` on 2026-11-24 so that file stays under a
    repo public only when the user asks for that repo by name. (Origin: a week
    of working state held in a local-only repo.)
 
+   **One exception: `~/.claude-setup-history`.** It is the private undo log
+   that `/getting-started apply` keeps. It holds copies of config files, must
+   never get a remote, and its helper stops working if it has one. Leave it
+   local.
+
    Rules 5 and 6 have one tool:
    `python3 ~/.claude/skills/new-repo/new_repo.py create|adopt|check` (skill
    `new-repo`), read-only until `--apply`. Use it instead of a hand-run
