@@ -52,7 +52,11 @@ ran. It never runs a plan's commands. You do that, one at a time, after a yes.
    2. Run the commands and write the files.
    3. Run `verify`. Show them the result.
    4. `setup_history.py done N --status applied` (or `failed`). If it failed,
-      offer `undo N` straight away to put the files back.
+      offer `undo N` straight away to put the files back. Run `done` only in
+      the same session that just made the change: after an interruption,
+      never `done` an old `started` entry, because it would record whatever
+      is on disk now, other people's edits included, as the change's result.
+      Note which commands actually ran; the record lists the planned ones.
 5. **Finish** with `setup_history.py list` and one line per change: what is
    now set up, and how to undo it (`/getting-started undo N`).
 
@@ -64,14 +68,22 @@ ran. It never runs a plan's commands. You do that, one at a time, after a yes.
    change you mean before acting.
 2. `setup_history.py undo N`. It restores the before-copies of every file the
    change touched and deletes files the change created.
-3. It refuses in two cases. Explain them, do not pass `--force` on your own:
+3. It refuses in these cases. Explain them, do not pass `--force` on your own:
+   - **The change never finished** (still `started`). Show them each file's
+     current state against the before-copy; `--force` only on a clear yes.
+   - **Another session is writing the history.** Wait for it to finish.
    - **A later change touched the same files.** Undo the newer ones first,
      newest first, or ask whether they accept losing those too.
    - **A file was edited after the change.** Undo would throw that edit away.
      Show them the difference and use `--force` only on a clear yes.
 4. Commands are not undone by restoring files. The helper prints the commands
-   that ran; offer the reverse (an uninstall, removing a scheduled task) and
-   run it only on a yes.
+   that were planned for the change, not proof that they ran. Before offering
+   a reverse (an uninstall, removing a scheduled task), check that the thing
+   exists and that this change made it: it may have been there before, or the
+   command may never have run. Then run the reverse only on a yes.
+5. If an undo stops partway (a file could not be written, the commit failed),
+   some files may already be back. A retry will report them as edited since;
+   compare them with the before-copies, and `--force` only on a clear yes.
 
 `/getting-started history` = `setup_history.py list`. The full record is
 `git -C ~/.claude-setup-history log`. This repository must never get a remote;

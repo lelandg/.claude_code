@@ -182,14 +182,14 @@ def test_every_step_is_a_commit(env, tmp_path):
     sh.done(n, "applied", history)
     sh.undo(n, history)
     log = subprocess.run(["git", "-C", str(history), "log", "--format=%s"],
-                         capture_output=True, text=True, check=True).stdout.splitlines()
+                         capture_output=True, text=True, check=True, env=sh.git_env()).stdout.splitlines()
     assert log[:3] == ["#1 undone: entry c1", "#1 applied: entry c1", "#1 before: entry c1"]
 
 
 def test_history_with_a_remote_is_refused(env, tmp_path):
     home, history = env
     sh.ensure_repo(history)
-    subprocess.run(["git", "-C", str(history), "remote", "add", "origin", "https://example.invalid/x.git"], check=True)
+    subprocess.run(["git", "-C", str(history), "remote", "add", "origin", "https://example.invalid/x.git"], check=True, env=sh.git_env())
     with pytest.raises(sh.PlanError, match="remote"):
         sh.ensure_repo(history)
 

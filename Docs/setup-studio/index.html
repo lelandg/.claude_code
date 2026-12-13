@@ -156,6 +156,7 @@ let ALL=[],BY={};
 let S={subs:['claude'],plat:'windows',lvl:0,plan:[]}; // plan: [{id,ok}]
 let hist=[],redo=[];
 let db=null,uid=null,sample=null;
+let edited=false,localOwner=null; // edited: a change was made before the account finished loading
 
 const owned=i=>S.subs.includes(i.req)||i.req==='free';
 // Platform: 'all'/'unknown' fit everywhere; otherwise the entry names where it runs.
@@ -166,7 +167,7 @@ const inPlan=id=>S.plan.some(p=>p.id===id);
 
 function snap(){return JSON.stringify({subs:S.subs,plat:S.plat,lvl:S.lvl,plan:S.plan})}
 function act(label,fn){
-  const before=snap();fn();redo=[];
+  const before=snap();fn();redo=[];edited=true;
   const ev={t:new Date().toLocaleString(),at:Date.now(),label,before,after:snap()};
   hist.unshift(ev);hist=hist.slice(0,200);persist(ev);render();
 }
@@ -224,7 +225,7 @@ function planText(){
 // storage: db when signed in, else this browser
 const LS='setup-studio-v1';
 function persist(ev){
-  try{localStorage.setItem(LS,JSON.stringify({S,hist:hist.slice(0,50)}))}catch(e){}
+  try{localStorage.setItem(LS,JSON.stringify({owner:uid||localOwner,S,hist:hist.slice(0,50)}))}catch(e){}
   if(db&&uid){
     db.doc(`data/users/${uid}/state`).set({state:snap(),at:Date.now()}).catch(()=>{});
     if(ev)db.doc(`data/users/${uid}/lists/history/h${ev.at}`).set(ev).catch(()=>{});
@@ -232,7 +233,7 @@ function persist(ev){
 }
 // Undo takes an event out of the saved history too, so a reload does not bring it back; redo puts it back.
 function dropEv(ev){if(db&&uid&&ev.at)db.doc(`data/users/${uid}/lists/history/h${ev.at}`).delete().catch(()=>{})}
-function loadLocal(){try{const o=JSON.parse(localStorage.getItem(LS)||'null');if(o){Object.assign(S,o.S);hist=o.hist||[]}}catch(e){}}
+function loadLocal(){try{const o=JSON.parse(localStorage.getItem(LS)||'null');if(o){Object.assign(S,o.S);hist=o.hist||[];localOwner=o.owner||null}}catch(e){}}
 
 document.addEventListener('change',e=>{
   const t=e.target;
@@ -280,12 +281,20 @@ fetch('inventory.json').then(r=>r.json()).then(d=>{
   try{
     const sp=await claude.use('sample');if(sp){sample=sp;renderList()}
     const d=await claude.use('db'),u=await claude.use('user');
-    if(d&&u){db=d;uid=await u.id();
-      const s=await db.doc(`data/users/${uid}/state`).get();
-      if(s.exists&&!s.metadata?.fromCache)restore(s.data().state);
-      const h=await db.collection(`data/users/${uid}/lists/history`).orderBy('at','desc').limit(50).get();
-      if(h.docs.length)hist=h.docs.map(x=>x.data());
-      render();
+    if(d&&u){const id=await u.id();
+      // This browser's saved plan belongs to whoever saved it: never carry another account's plan over.
+      if(localOwner&&localOwner!==id){Object.assign(S,{subs:['claude'],plat:'windows',lvl:0,plan:[]});hist=[];redo=[];edited=false}
+      db=d;uid=id;localOwner=id;
+      if(edited){persist();render()} // edits made while the account loaded win over the older saved plan
+      else{
+        const s=await db.doc(`data/users/${uid}/state`).get();
+        const h=await db.collection(`data/users/${uid}/lists/history`).orderBy('at','desc').limit(50).get();
+        if(!edited){ // still nothing changed while those reads were in flight
+          if(s.exists&&!s.metadata?.fromCache)restore(s.data().state);
+          if(h.docs.length)hist=h.docs.map(x=>x.data());
+        }
+        persist();render();
+      }
       $('#save').textContent='Saved to your Claude account, private to you.';
     }
   }catch(e){}

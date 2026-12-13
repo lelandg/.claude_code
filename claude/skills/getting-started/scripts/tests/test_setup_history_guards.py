@@ -88,10 +88,10 @@ def test_failed_commit_leaves_no_half_entry(env, tmp_path):
     hook = hooks / "pre-commit"
     hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
-    subprocess.run(["git", "-C", str(history), "config", "core.hooksPath", str(hooks)], check=True)
+    subprocess.run(["git", "-C", str(history), "config", "core.hooksPath", str(hooks)], check=True, env=sh.git_env())
     with pytest.raises(sh.PlanError, match="commit"):
         sh.snapshot(write_plan(tmp_path, [change()]), "c1", home, history)
     assert sh.history_list(history) == []
     status = subprocess.run(["git", "-C", str(history), "status", "--porcelain"],
-                            capture_output=True, text=True, check=True).stdout
+                            capture_output=True, text=True, check=True, env=sh.git_env()).stdout
     assert status == ""

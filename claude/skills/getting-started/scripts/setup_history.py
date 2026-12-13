@@ -131,8 +131,23 @@ def validate_plan(plan: dict, home: Path, history: Path) -> list[dict]:
 
 # ---------------------------------------------------------------- git
 
+# Variables that would point git at a different repository than -C names.
+_GIT_LOCATION_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                      "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                      "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM")
+
+
+def git_env() -> dict:
+    """The caller's environment minus anything that redirects git to another repo."""
+    return {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_VARS}
+
+
+def _git_run(history: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(history), *args], capture_output=True, text=True, env=git_env())
+
+
 def git(history: Path, *args: str) -> str:
-    out = subprocess.run(["git", "-C", str(history), *args], capture_output=True, text=True)
+    out = _git_run(history, *args)
     if out.returncode != 0:
         raise PlanError(f"git {' '.join(args)} failed: {out.stderr.strip() or out.stdout.strip()}")
     return out.stdout.strip()
@@ -141,6 +156,8 @@ def git(history: Path, *args: str) -> str:
 def ensure_repo(history: Path) -> None:
     if not (history / ".git").exists():
         history.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            os.chmod(history, 0o700)  # copies of config files: owner only
         git(history, "init", "-q")
         git(history, "config", "user.name", "setup-history")
         git(history, "config", "user.email", "setup-history@localhost")
@@ -158,8 +175,8 @@ def commit(history: Path, message: str) -> str:
         git(history, "add", "-A")
         git(history, "commit", "-q", "--allow-empty", "-m", message)
     except PlanError:
-        subprocess.run(["git", "-C", str(history), "reset", "-q", "--hard", "HEAD"], capture_output=True)
-        subprocess.run(["git", "-C", str(history), "clean", "-fdq"], capture_output=True)
+        _git_run(history, "reset", "-q", "--hard", "HEAD")
+        _git_run(history, "clean", "-fdq")
         raise
     return git(history, "rev-parse", "--short", "HEAD")
 
@@ -226,14 +243,22 @@ def snapshot(plan_path: Path, change_id: str, home: Path, history: Path) -> int:
     ensure_repo(history)
     n = _next_number(history)
     files = [str(check_file_allowed(f, home, history)) for f in change.get("files", [])]
-    existed = _copy_state(files, _entry_dir(history, n) / "before")
+    try:
+        existed = _copy_state(files, _entry_dir(history, n) / "before")
+    except OSError as exc:
+        shutil.rmtree(_entry_dir(history, n), ignore_errors=True)
+        raise PlanError(f"could not copy the files for #{n}: {exc}; nothing was recorded") from exc
     manifest = {
         "n": n, "id": change_id, "home": str(_resolved(home)), "entry": change["entry"], "kind": change.get("kind", ""),
         "risk": str(change["risk"]).strip().lower().replace(" ", "-"), "files": files, "existed_before": existed,
         "commands": change.get("commands", []), "verify": change.get("verify", ""),
         "status": "started", "started": _now(),
     }
-    _write_manifest(history, n, manifest)
+    try:
+        _write_manifest(history, n, manifest)
+    except OSError as exc:
+        shutil.rmtree(_entry_dir(history, n), ignore_errors=True)
+        raise PlanError(f"could not write the record for #{n}: {exc}; nothing was recorded") from exc
     commit(history, f"#{n} before: {change['entry']}")
     return n
 
@@ -276,7 +301,7 @@ def later_changes_touching(manifest: dict, history: Path) -> list[int]:
     later = []
     root = _entries_dir(history)
     for d in sorted(root.iterdir()):
-        if d.name.isdigit() and int(d.name) > manifest["n"]:
+        if d.name.isdigit() and int(d.name) > manifest["n"] and (d / "manifest.json").exists():
             other = _read_manifest(history, int(d.name))
             mine = {os.path.normcase(f) for f in manifest["files"]}
             if other["status"] != "undone" and mine & {os.path.normcase(f) for f in other["files"]}:
@@ -292,7 +317,7 @@ def undo(n: int, history: Path, force: bool = False) -> dict:
     recheck_files(manifest, history)
     if manifest["status"] == "started" and not force:
         raise PlanError(f"#{n} never finished, so edits since it began cannot be told apart from the change; "
-                        "run done first, or pass --force to put the before-copies back anyway")
+                        "check the files with the person, then pass --force to put the before-copies back")
     if not force:
         later = later_changes_touching(manifest, history)
         if later:
@@ -320,7 +345,32 @@ def history_list(history: Path) -> list[dict]:
     root = _entries_dir(history)
     if not root.exists():
         return []
-    return [_read_manifest(history, int(d.name)) for d in sorted(root.iterdir()) if d.name.isdigit()]
+    return [_read_manifest(history, int(d.name)) for d in sorted(root.iterdir())
+            if d.name.isdigit() and (d / "manifest.json").exists()]
+
+
+class HistoryLock:
+    """One writer at a time: two sessions must not share a history number or
+    roll back each other's work. The lock file sits beside the repository."""
+
+    def __init__(self, history: Path):
+        self.path = Path(str(history) + ".lock")
+        self.fd = None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            raise PlanError(f"another session is writing the setup history ({self.path} exists). "
+                            "Wait for it; delete that file only if no other session is running.") from None
+        os.write(self.fd, str(os.getpid()).encode())
+        return self
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+        self.path.unlink(missing_ok=True)
+        return False
 
 
 # ---------------------------------------------------------------- CLI
@@ -340,37 +390,45 @@ def main(argv: list[str] | None = None) -> int:
     history = Path(os.path.abspath(args.history or default_history()))
     home = Path(os.path.abspath(args.home or Path.home()))
     try:
-        if args.cmd == "validate":
-            changes = validate_plan(load_plan(args.plan), home, history)
-            for ch in changes:
-                print(f"{ch['id']}: {ch['entry']} [{ch['risk']}] files={len(ch.get('files', []))} commands={len(ch.get('commands', []))}")
-            print(f"OK: {len(changes)} change(s)")
-        elif args.cmd == "snapshot":
-            print(snapshot(args.plan, args.change_id, home, history))
-        elif args.cmd == "done":
-            m = done(args.n, args.status, history)
-            print(f"#{m['n']} {m['status']}: {m['entry']}")
-        elif args.cmd == "undo":
-            m = undo(args.n, history, args.force)
-            print(f"#{m['n']} undone: {m['entry']}")
-            if m["commands"]:
-                print("Files are restored. These commands also ran and are not undone by this; reverse them by hand if needed:")
-                for c in m["commands"]:
-                    print(f"  {c}")
-        elif args.cmd == "list":
-            items = history_list(history)
-            if args.json:
-                print(json.dumps(items, indent=2))
-            elif not items:
-                print("No changes recorded yet.")
-            for m in ([] if args.json else items):
-                print(f"#{m['n']:<4} {m['status']:<8} {m.get('started', ''):<16} {m['entry']}")
-        elif args.cmd == "check":
-            ensure_repo(history)
-            print(f"OK: {history} exists, has no remote, {len(history_list(history))} change(s) recorded")
+        if args.cmd in ("snapshot", "done", "undo", "check"):
+            with HistoryLock(history):
+                return _run(args, history, home)
+        return _run(args, history, home)
     except PlanError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
+
+
+def _run(args, history: Path, home: Path) -> int:
+    if args.cmd == "validate":
+        changes = validate_plan(load_plan(args.plan), home, history)
+        for ch in changes:
+            print(f"{ch['id']}: {ch['entry']} [{ch['risk']}] files={len(ch.get('files', []))} commands={len(ch.get('commands', []))}")
+        print(f"OK: {len(changes)} change(s)")
+    elif args.cmd == "snapshot":
+        print(snapshot(args.plan, args.change_id, home, history))
+    elif args.cmd == "done":
+        m = done(args.n, args.status, history)
+        print(f"#{m['n']} {m['status']}: {m['entry']}")
+    elif args.cmd == "undo":
+        m = undo(args.n, history, args.force)
+        print(f"#{m['n']} undone: {m['entry']}")
+        if m["commands"]:
+            print("Files are restored. These commands were part of the change and are not undone by this.")
+            print("Check whether each one actually ran, and that what it made is still from this change, before reversing it:")
+            for c in m["commands"]:
+                print(f"  {c}")
+    elif args.cmd == "list":
+        items = history_list(history)
+        if args.json:
+            print(json.dumps(items, indent=2))
+        elif not items:
+            print("No changes recorded yet.")
+        for m in ([] if args.json else items):
+            print(f"#{m['n']:<4} {m['status']:<8} {m.get('started', ''):<16} {m['entry']}")
+    elif args.cmd == "check":
+        ensure_repo(history)
+        print(f"OK: {history} exists, has no remote, {len(history_list(history))} change(s) recorded")
     return 0
 
 
