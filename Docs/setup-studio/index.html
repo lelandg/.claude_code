@@ -203,7 +203,8 @@ function renderPlan(){
   $('#plan').innerHTML=S.plan.length?S.plan.map(p=>{const i=BY[p.id];if(!i)return'';const r=riskOf(i);
     return `<li><input type="checkbox" aria-label="Approve ${esc(i.name)}" data-ok="${esc(i.id)}" ${p.ok?'checked':''}><div><b>${esc(i.name)}</b><br><span class="risk r${r}">${RLBL[r]}</span> <span class="status">${esc(i.kind)}</span></div><button class="x" data-add="${esc(i.id)}" aria-label="Remove ${esc(i.name)}">✕</button></li>`}).join('')
     :'<p class="empty">Empty. Add a pack or a single tool.</p>';
-  $('#copy').disabled=!ok;$('#copy').textContent=ok?`Copy plan (${ok} approved)`:'Approve a change to copy';
+  const ready=ALL.length>0; // the plan text needs the catalog
+  $('#copy').disabled=!ok||!ready;$('#copy').textContent=!ready?'Loading the catalog…':ok?`Copy plan (${ok} approved)`:'Approve a change to copy';
   $('#undo').disabled=!hist.length;$('#redo').disabled=!redo.length;
   $('#out').textContent=planText();
 }

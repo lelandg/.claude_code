@@ -26,8 +26,10 @@ recommend the right tools, and leave them with a personalized HTML action plan.
 - `/getting-started undo N`, `/getting-started history`: same file, "Undo".
 
 Every change this skill makes to their machine, in any mode, goes through the
-snapshot helper in `references/apply.md`, so it can be undone. That includes
-the installs in Step 3b and Step 4.
+snapshot helper in `references/apply.md`, including the installs in Step 3b and
+Step 4. Be exact about what undo means, before they approve and in the plan:
+**files are put back; commands are not reversed.** An installed tool stays
+installed until it is uninstalled, which is a separate step with its own yes.
 
 ## Ground rules
 
@@ -185,7 +187,8 @@ saying why the order matters. Split across two bullets, someone will do the seco
 one first and wonder why every commit now fails.
 
 If anything was applied this session, add a "How to undo" section: one line per change
-with its history number and `/getting-started undo N`.
+with its history number and `/getting-started undo N`, plus any command it
+ran, which undo does not reverse.
 
 Every command and every example prompt gets a copy button. Save as
 `getting-started-plan.html` in the current directory, then open or surface it for them.

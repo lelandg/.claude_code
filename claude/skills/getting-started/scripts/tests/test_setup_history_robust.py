@@ -98,14 +98,31 @@ def test_marker_is_written_locally_even_if_set_globally(env, tmp_path, monkeypat
     assert out.stdout.strip() == "true"
 
 
-def test_existing_repo_gets_the_marker(env, tmp_path):
-    _, _ = env
-    repo = tmp_path / "setup-log"
+def test_existing_project_repo_is_refused(env, tmp_path):
+    repo = tmp_path / "my-project"
     subprocess.run(["git", "init", "-q", str(repo)], check=True, env=sh.git_env())
-    sh.ensure_repo(repo)
-    out = subprocess.run(["git", "-C", str(repo), "config", "--get", "setup-history.localOnly"],
-                         capture_output=True, text=True, env=sh.git_env())
-    assert out.stdout.strip() == "true"
+    (repo / "work.txt").write_text("keep me", encoding="utf-8")
+    with pytest.raises(sh.PlanError, match="not a setup history"):
+        sh.ensure_repo(repo)
+    assert (repo / "work.txt").read_text(encoding="utf-8") == "keep me"
+
+
+def test_existing_folder_with_files_is_refused(env, tmp_path):
+    folder = tmp_path / "stuff"
+    folder.mkdir()
+    (folder / "a.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(sh.PlanError, match="choose a new folder"):
+        sh.ensure_repo(folder)
+
+
+def test_existing_journal_is_reused_and_tightened(env):
+    _, history = env
+    sh.ensure_repo(history)
+    if os.name != "nt":
+        os.chmod(history, 0o755)
+    sh.ensure_repo(history)
+    if os.name != "nt":
+        assert (history.stat().st_mode & 0o777) == 0o700
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")

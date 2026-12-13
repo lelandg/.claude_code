@@ -154,23 +154,34 @@ def git(history: Path, *args: str) -> str:
     return out.stdout.strip()
 
 
+def _is_journal(history: Path) -> bool:
+    """Only the repository's own (local) marker counts, never an inherited value."""
+    out = _git_run(history, "config", "--local", "--get", "setup-history.localOnly")
+    return out.stdout.strip() == "true"
+
+
 def ensure_repo(history: Path) -> None:
+    """Use a dedicated history repository: a new one, or one this helper made.
+    Never an ordinary project, whose files a rollback would reset."""
     if not (history / ".git").exists():
+        if history.exists() and any(history.iterdir()):
+            raise PlanError(f"{history} already has files and is not a setup history; choose a new folder")
         history.mkdir(parents=True, exist_ok=True)
-        if os.name != "nt":
-            os.chmod(history, 0o700)  # copies of config files: owner only
         git(history, "init", "-q")
+        git(history, "config", "--local", "setup-history.localOnly", "true")  # new-repo adopt refuses this repo
         git(history, "config", "user.name", "setup-history")
         git(history, "config", "user.email", "setup-history@localhost")
         (history / "README.md").write_text(
             "Private undo log for /getting-started apply. Never push this repository.\n",
             encoding="utf-8")
         commit(history, "start setup history")
-    # Repository scope, not inherited: a global value must not stand in for this repo's own marker.
-    if _git_run(history, "config", "--local", "--get", "setup-history.localOnly").stdout.strip() != "true":
-        git(history, "config", "--local", "setup-history.localOnly", "true")  # new-repo adopt refuses this repo
+    elif not _is_journal(history):
+        raise PlanError(f"{history} is a git repository but not a setup history "
+                        "(no local setup-history.localOnly marker); choose a new folder")
     if git(history, "remote"):
         raise PlanError(f"{history} has a git remote; this history must stay on this machine. Remove the remote first.")
+    if os.name != "nt":
+        os.chmod(history, 0o700)  # copies of config files: owner only, every time
 
 
 def commit(history: Path, message: str) -> str:
