@@ -156,7 +156,7 @@ let ALL=[],BY={};
 let S={subs:['claude'],plat:'windows',lvl:0,plan:[]}; // plan: [{id,ok}]
 let hist=[],redo=[];
 let db=null,uid=null,sample=null;
-let edited=false,localOwner=null; // edited: a change was made before the account finished loading
+let edited=false,heldLocal=null; // edited: a change was made before the account finished loading; heldLocal: a plan cached by a signed-in account, applied only once that account is confirmed
 
 const owned=i=>S.subs.includes(i.req)||i.req==='free';
 // Platform: 'all'/'unknown' fit everywhere; otherwise the entry names where it runs.
@@ -225,7 +225,7 @@ function planText(){
 // storage: db when signed in, else this browser
 const LS='setup-studio-v1';
 function persist(ev){
-  try{localStorage.setItem(LS,JSON.stringify({owner:uid||localOwner,S,hist:hist.slice(0,50)}))}catch(e){}
+  try{localStorage.setItem(LS,JSON.stringify({owner:uid,S,hist:hist.slice(0,50)}))}catch(e){}
   if(db&&uid){
     db.doc(`data/users/${uid}/state`).set({state:snap(),at:Date.now()}).catch(()=>{});
     if(ev)db.doc(`data/users/${uid}/lists/history/h${ev.at}`).set(ev).catch(()=>{});
@@ -233,7 +233,7 @@ function persist(ev){
 }
 // Undo takes an event out of the saved history too, so a reload does not bring it back; redo puts it back.
 function dropEv(ev){if(db&&uid&&ev.at)db.doc(`data/users/${uid}/lists/history/h${ev.at}`).delete().catch(()=>{})}
-function loadLocal(){try{const o=JSON.parse(localStorage.getItem(LS)||'null');if(o){Object.assign(S,o.S);hist=o.hist||[];localOwner=o.owner||null}}catch(e){}}
+function loadLocal(){try{const o=JSON.parse(localStorage.getItem(LS)||'null');if(o){if(o.owner)heldLocal=o;else{Object.assign(S,o.S);hist=o.hist||[]}}}catch(e){}}
 
 document.addEventListener('change',e=>{
   const t=e.target;
@@ -250,8 +250,8 @@ document.addEventListener('click',async e=>{
   else if(b.dataset.pack){const p=PACKS.find(x=>x.id===b.dataset.pack),its=packItems(p).filter(i=>!inPlan(i.id));act(`Added pack: ${p.n} (${its.length})`,()=>{S.plan=[...S.plan,...its.map(i=>({id:i.id,ok:false}))]})}
   else if(b.dataset.more){LIMIT[b.dataset.more]=1e9;renderList()}
   else if(b.dataset.back){const h=hist[+b.dataset.back];act('Went back to: '+h.label,()=>restore(h.after))}
-  else if(b.id==='undo'&&hist.length){const h=hist.shift();redo.unshift(h);restore(h.before);dropEv(h);persist();render()}
-  else if(b.id==='redo'&&redo.length){const h=redo.shift();hist.unshift(h);restore(h.after);persist(h);render()}
+  else if(b.id==='undo'&&hist.length){const h=hist.shift();redo.unshift(h);restore(h.before);edited=true;dropEv(h);persist();render()}
+  else if(b.id==='redo'&&redo.length){const h=redo.shift();hist.unshift(h);restore(h.after);edited=true;persist(h);render()}
   else if(b.id==='copy'){try{await navigator.clipboard.writeText(planText());$('#copied').textContent='Copied. Paste it into Claude Code (desktop Code tab or terminal).'}catch(err){$('#copied').textContent='Copy was blocked. Open "See the plan text" and copy it by hand.'}}
   else if(b.dataset.ask)explain(b.dataset.ask,b);
 });
@@ -282,9 +282,9 @@ fetch('inventory.json').then(r=>r.json()).then(d=>{
     const sp=await claude.use('sample');if(sp){sample=sp;renderList()}
     const d=await claude.use('db'),u=await claude.use('user');
     if(d&&u){const id=await u.id();
-      // This browser's saved plan belongs to whoever saved it: never carry another account's plan over.
-      if(localOwner&&localOwner!==id){Object.assign(S,{subs:['claude'],plat:'windows',lvl:0,plan:[]});hist=[];redo=[];edited=false}
-      db=d;uid=id;localOwner=id;
+      // A plan this browser cached for a signed-in account is used only by that same account, and only if nothing was edited meanwhile.
+      if(heldLocal&&heldLocal.owner===id&&!edited){Object.assign(S,heldLocal.S);hist=heldLocal.hist||[]}
+      heldLocal=null;db=d;uid=id;
       if(edited){ // edits made while the account loaded win over the older saved plan; their events go to the account too
         for(const ev of hist)if(ev.at)db.doc(`data/users/${uid}/lists/history/h${ev.at}`).set(ev).catch(()=>{});
         persist();render()}
