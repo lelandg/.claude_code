@@ -126,6 +126,21 @@ def test_existing_journal_is_reused_and_tightened(env):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_undo_keeps_tightened_permissions(env, tmp_path):
+    home, history = env
+    target = home / ".claude" / "CLAUDE.md"
+    target.write_text("a\n", encoding="utf-8")
+    os.chmod(target, 0o644)
+    n = sh.snapshot(write_plan(tmp_path, [change()]), "c1", home, history)
+    target.write_text("b\n", encoding="utf-8")
+    sh.done(n, "applied", history)
+    os.chmod(target, 0o600)
+    sh.undo(n, history)
+    assert target.read_text(encoding="utf-8") == "a\n"
+    assert (target.stat().st_mode & 0o777) == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
 def test_history_is_owner_only(env):
     _, history = env
     sh.ensure_repo(history)

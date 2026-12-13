@@ -356,7 +356,9 @@ def undo(n: int, history: Path, force: bool = False) -> dict:
             raise PlanError(f"{path}: is now a folder or special file; restore it by hand")
         if manifest["existed_before"][i]:
             p.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(before / str(i), p)
+            # Content only: keep the file's current permissions, so undo never
+            # loosens access someone tightened after the change.
+            shutil.copyfile(before / str(i), p)
         elif p.is_file():
             p.unlink()
     manifest["status"], manifest["undone"] = "undone", _now()
