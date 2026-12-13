@@ -87,6 +87,17 @@ def test_history_is_marked_local_only(env):
     assert out.stdout.strip() == "true"
 
 
+def test_marker_is_written_locally_even_if_set_globally(env, tmp_path, monkeypatch):
+    _, history = env
+    gconf = tmp_path / "global.gitconfig"
+    gconf.write_text("[setup-history]\n\tlocalOnly = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gconf))
+    sh.ensure_repo(history)
+    out = subprocess.run(["git", "-C", str(history), "config", "--local", "--get", "setup-history.localOnly"],
+                         capture_output=True, text=True, env=sh.git_env())
+    assert out.stdout.strip() == "true"
+
+
 def test_existing_repo_gets_the_marker(env, tmp_path):
     _, _ = env
     repo = tmp_path / "setup-log"

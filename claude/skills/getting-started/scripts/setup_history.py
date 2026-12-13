@@ -166,8 +166,9 @@ def ensure_repo(history: Path) -> None:
             "Private undo log for /getting-started apply. Never push this repository.\n",
             encoding="utf-8")
         commit(history, "start setup history")
-    if _git_run(history, "config", "--get", "setup-history.localOnly").stdout.strip() != "true":
-        git(history, "config", "setup-history.localOnly", "true")  # new-repo adopt refuses this repo
+    # Repository scope, not inherited: a global value must not stand in for this repo's own marker.
+    if _git_run(history, "config", "--local", "--get", "setup-history.localOnly").stdout.strip() != "true":
+        git(history, "config", "--local", "setup-history.localOnly", "true")  # new-repo adopt refuses this repo
     if git(history, "remote"):
         raise PlanError(f"{history} has a git remote; this history must stay on this machine. Remove the remote first.")
 
