@@ -38,7 +38,7 @@ ran. It never runs a plan's commands. You do that, one at a time, after a yes.
    files it will write (`files`), the commands (`commands`) and a check that
    proves it worked (`verify`). Read `references/catalog.md` and the tool's own
    docs; never guess a command.
-2. **Save it** as `~/.claude-setup-history/plans/<YYYY-MM-DD-HHMMSS>-<4 random hex>.json`
+2. **Save it** as `~/.claude-setup-plans/<YYYY-MM-DD-HHMMSS>-<4 random hex>.json`
    (schema below), a new file that no other session will pick, and run
    `setup_history.py validate <plan>`. Fix or drop anything it refuses and
    tell them what you dropped and why. Once they have approved it, do not

@@ -283,7 +283,7 @@ fetch('inventory.json').then(r=>r.json()).then(d=>{
     const d=await claude.use('db'),u=await claude.use('user');
     if(d&&u){const id=await u.id();
       // A plan this browser cached for a signed-in account is used only by that same account, and only if nothing was edited meanwhile.
-      if(heldLocal&&heldLocal.owner===id&&!edited){Object.assign(S,heldLocal.S);hist=heldLocal.hist||[]}
+      if(heldLocal&&heldLocal.owner===id&&!edited){Object.assign(S,heldLocal.S);hist=heldLocal.hist||[];render()}
       heldLocal=null;db=d;uid=id;
       if(edited){ // edits made while the account loaded win over the older saved plan; their events go to the account too
         for(const ev of hist)if(ev.at)db.doc(`data/users/${uid}/lists/history/h${ev.at}`).set(ev).catch(()=>{});

@@ -87,6 +87,16 @@ def test_history_is_marked_local_only(env):
     assert out.stdout.strip() == "true"
 
 
+def test_existing_repo_gets_the_marker(env, tmp_path):
+    _, _ = env
+    repo = tmp_path / "setup-log"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, env=sh.git_env())
+    sh.ensure_repo(repo)
+    out = subprocess.run(["git", "-C", str(repo), "config", "--get", "setup-history.localOnly"],
+                         capture_output=True, text=True, env=sh.git_env())
+    assert out.stdout.strip() == "true"
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
 def test_history_is_owner_only(env):
     _, history = env

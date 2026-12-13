@@ -162,11 +162,12 @@ def ensure_repo(history: Path) -> None:
         git(history, "init", "-q")
         git(history, "config", "user.name", "setup-history")
         git(history, "config", "user.email", "setup-history@localhost")
-        git(history, "config", "setup-history.localOnly", "true")  # new-repo adopt refuses this repo
         (history / "README.md").write_text(
             "Private undo log for /getting-started apply. Never push this repository.\n",
             encoding="utf-8")
         commit(history, "start setup history")
+    if _git_run(history, "config", "--get", "setup-history.localOnly").stdout.strip() != "true":
+        git(history, "config", "setup-history.localOnly", "true")  # new-repo adopt refuses this repo
     if git(history, "remote"):
         raise PlanError(f"{history} has a git remote; this history must stay on this machine. Remove the remote first.")
 
@@ -398,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     li = sub.add_parser("list"); li.add_argument("--json", action="store_true")
     sub.add_parser("check")
     args = ap.parse_args(argv)
-    history = Path(os.path.abspath(args.history or default_history()))
+    history = Path(os.path.realpath(args.history or default_history()))  # one lock per real repository
     home = Path(os.path.abspath(args.home or Path.home()))
     try:
         if args.cmd in ("snapshot", "done", "undo", "check"):
