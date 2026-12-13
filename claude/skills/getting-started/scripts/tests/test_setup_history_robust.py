@@ -141,6 +141,24 @@ def test_undo_keeps_tightened_permissions(env, tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_undo_recreates_a_deleted_file_with_its_old_mode(env, tmp_path):
+    home, history = env
+    target = home / ".claude" / "CLAUDE.md"
+    target.write_text("private\n", encoding="utf-8")
+    os.chmod(target, 0o600)
+    n = sh.snapshot(write_plan(tmp_path, [change()]), "c1", home, history)
+    target.unlink()
+    sh.done(n, "applied", history)
+    old = os.umask(0o022)
+    try:
+        sh.undo(n, history)
+    finally:
+        os.umask(old)
+    assert target.read_text(encoding="utf-8") == "private\n"
+    assert (target.stat().st_mode & 0o777) == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
 def test_history_is_owner_only(env):
     _, history = env
     sh.ensure_repo(history)

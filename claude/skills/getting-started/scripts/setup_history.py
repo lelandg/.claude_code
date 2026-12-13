@@ -356,9 +356,16 @@ def undo(n: int, history: Path, force: bool = False) -> dict:
             raise PlanError(f"{path}: is now a folder or special file; restore it by hand")
         if manifest["existed_before"][i]:
             p.parent.mkdir(parents=True, exist_ok=True)
-            # Content only: keep the file's current permissions, so undo never
-            # loosens access someone tightened after the change.
+            missing = not p.exists()
+            if missing:
+                # Recreate it owner-only before any content lands, then give it
+                # back the permissions it had when the snapshot was taken.
+                os.close(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            # Content only: an existing file keeps its current permissions, so
+            # undo never loosens access someone tightened after the change.
             shutil.copyfile(before / str(i), p)
+            if missing:
+                shutil.copymode(before / str(i), p)
         elif p.is_file():
             p.unlink()
     manifest["status"], manifest["undone"] = "undone", _now()
