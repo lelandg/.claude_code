@@ -40,8 +40,8 @@ KINDS_RISK = {"adds-instructions", "installs-or-connects", "runs-by-itself",
 # type in their own terminal, never an agent's.
 SECRET_NAMES = [
     ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
-    "id_ecdsa*", "credentials", "credentials.*", ".pgpass", ".netrc",
-    ".git-credentials", ".npmrc", ".pypirc", "auth.json", "*token*", "*secret*",
+    "id_ecdsa*", "*credential*", ".pgpass", ".netrc", ".npmrc", ".pypirc",
+    "auth.json", "*token*", "*secret*", "*api_key*", "*apikey*", "*password*",
 ]
 
 
@@ -80,11 +80,15 @@ def check_file_allowed(raw: str, home: Path, history: Path) -> Path:
     real_hist = _resolved(history)
     if real == real_hist or real_hist in real.parents:
         raise PlanError(f"{raw}: inside the history repository itself")
-    if is_secret_path(path):
+    # Check the name given and the file it really is: a harmless-looking
+    # symlink must not reach a secret.
+    if is_secret_path(path) or is_secret_path(real):
         raise PlanError(f"{raw}: looks like a file that holds a secret; set it yourself, not through a plan")
-    if path.is_dir():
+    if real.is_dir():
         raise PlanError(f"{raw}: is a folder; list the files inside it instead")
-    return path
+    if real.exists() and not real.is_file():
+        raise PlanError(f"{raw}: is not a regular file")
+    return real
 
 
 # ---------------------------------------------------------------- plan
@@ -149,9 +153,23 @@ def ensure_repo(history: Path) -> None:
 
 
 def commit(history: Path, message: str) -> str:
-    git(history, "add", "-A")
-    git(history, "commit", "-q", "--allow-empty", "-m", message)
+    """Commit everything, or put the repository back as it was and raise."""
+    try:
+        git(history, "add", "-A")
+        git(history, "commit", "-q", "--allow-empty", "-m", message)
+    except PlanError:
+        subprocess.run(["git", "-C", str(history), "reset", "-q", "--hard", "HEAD"], capture_output=True)
+        subprocess.run(["git", "-C", str(history), "clean", "-fdq"], capture_output=True)
+        raise
     return git(history, "rev-parse", "--short", "HEAD")
+
+
+def recheck_files(manifest: dict, history: Path) -> None:
+    """Paths recorded at snapshot time must still be the same safe files."""
+    home = Path(manifest["home"])
+    for path in manifest["files"]:
+        if str(check_file_allowed(path, home, history)) != path:
+            raise PlanError(f"{path}: now points somewhere else (a link changed); refusing to touch it")
 
 
 # ---------------------------------------------------------------- records
@@ -210,7 +228,7 @@ def snapshot(plan_path: Path, change_id: str, home: Path, history: Path) -> int:
     files = [str(check_file_allowed(f, home, history)) for f in change.get("files", [])]
     existed = _copy_state(files, _entry_dir(history, n) / "before")
     manifest = {
-        "n": n, "id": change_id, "entry": change["entry"], "kind": change.get("kind", ""),
+        "n": n, "id": change_id, "home": str(_resolved(home)), "entry": change["entry"], "kind": change.get("kind", ""),
         "risk": str(change["risk"]).strip().lower().replace(" ", "-"), "files": files, "existed_before": existed,
         "commands": change.get("commands", []), "verify": change.get("verify", ""),
         "status": "started", "started": _now(),
@@ -223,9 +241,11 @@ def snapshot(plan_path: Path, change_id: str, home: Path, history: Path) -> int:
 def done(n: int, status: str, history: Path) -> dict:
     if status not in ("applied", "failed"):
         raise PlanError("status must be applied or failed")
+    ensure_repo(history)
     manifest = _read_manifest(history, n)
     if manifest["status"] != "started":
         raise PlanError(f"#{n} is already {manifest['status']}")
+    recheck_files(manifest, history)
     manifest["exists_after"] = _copy_state(manifest["files"], _entry_dir(history, n) / "after")
     manifest["status"], manifest["finished"] = status, _now()
     _write_manifest(history, n, manifest)
@@ -245,7 +265,9 @@ def edited_since(manifest: dict, history: Path) -> list[str]:
     changed = []
     for i, path in enumerate(manifest["files"]):
         p, existed = Path(path), manifest["exists_after"][i]
-        if existed != p.is_file() or (existed and not _same(p, after / str(i))):
+        if p.exists() and not p.is_file():
+            changed.append(path)
+        elif existed != p.is_file() or (existed and not _same(p, after / str(i))):
             changed.append(path)
     return changed
 
@@ -256,15 +278,21 @@ def later_changes_touching(manifest: dict, history: Path) -> list[int]:
     for d in sorted(root.iterdir()):
         if d.name.isdigit() and int(d.name) > manifest["n"]:
             other = _read_manifest(history, int(d.name))
-            if other["status"] in ("applied", "failed", "started") and set(other["files"]) & set(manifest["files"]):
+            mine = {os.path.normcase(f) for f in manifest["files"]}
+            if other["status"] != "undone" and mine & {os.path.normcase(f) for f in other["files"]}:
                 later.append(other["n"])
     return later
 
 
 def undo(n: int, history: Path, force: bool = False) -> dict:
+    ensure_repo(history)
     manifest = _read_manifest(history, n)
     if manifest["status"] == "undone":
         raise PlanError(f"#{n} is already undone")
+    recheck_files(manifest, history)
+    if manifest["status"] == "started" and not force:
+        raise PlanError(f"#{n} never finished, so edits since it began cannot be told apart from the change; "
+                        "run done first, or pass --force to put the before-copies back anyway")
     if not force:
         later = later_changes_touching(manifest, history)
         if later:
@@ -275,6 +303,8 @@ def undo(n: int, history: Path, force: bool = False) -> dict:
     before = _entry_dir(history, n) / "before"
     for i, path in enumerate(manifest["files"]):
         p = Path(path)
+        if p.exists() and not p.is_file():
+            raise PlanError(f"{path}: is now a folder or special file; restore it by hand")
         if manifest["existed_before"][i]:
             p.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(before / str(i), p)

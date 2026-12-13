@@ -162,7 +162,9 @@ small: one routine, watch it for a week, then add more.
 
 Applying a pack works like any plan: write it as a plan file, then follow
 `references/apply.md`. For a visual way to pick, point them to Setup Studio
-(`Docs/setup-studio/index.html` in the same repository, or a link their team shared):
+(a link their team shared, or from a clone of the same repository: run
+`python -m http.server 8000` in `Docs/setup-studio/` and open http://localhost:8000;
+opening the file directly does not work, because browsers block it from loading its catalog):
 it builds the plan, explains each tool, and hands back text to paste into
 `/getting-started apply`.
 

@@ -20,8 +20,8 @@ ran. It never runs a plan's commands. You do that, one at a time, after a yes.
   touches and the exact commands, then wait. "Yes to all" is fine if they say
   it, but still show each change as you go.
 - **Never handle a secret.** The helper refuses files that look like they hold
-  one (`.env`, keys, `auth.json`, `.npmrc`, anything named `*token*` or
-  `*secret*`). When a change needs an API key or a login, tell them the exact
+  one (`.env`, keys, `auth.json`, `.npmrc`, anything named like a token,
+  secret, credential, password or API key, including through a link). When a change needs an API key or a login, tell them the exact
   command or file and let them do that part in their own terminal.
 - **Only their home folder.** Plans may change files under `~` only. Anything
   machine-wide (an installer that needs admin, a system setting) is theirs to
@@ -75,7 +75,14 @@ ran. It never runs a plan's commands. You do that, one at a time, after a yes.
 
 `/getting-started history` = `setup_history.py list`. The full record is
 `git -C ~/.claude-setup-history log`. This repository must never get a remote;
-the helper refuses to work if it has one.
+the helper refuses to work if it has one. It is a local undo log, not a project:
+it holds copies of their config files, so a rule like "every repository goes on
+GitHub" does not apply to it, and nothing should ever push it.
+
+If a step goes wrong partway (a commit fails, the session ends), the helper
+leaves no half-written entry. An entry still marked `started` means the change
+never finished; `undo N` asks for `--force` there, because edits made since
+cannot be told apart from the change.
 
 ## Plan file schema (version 0)
 
