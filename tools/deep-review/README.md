@@ -1,5 +1,7 @@
 # deep-review
 
+> **Standalone home:** Active development, `--author-cli` routing (`agy` -> **Claude Fable + Codex Astra**), and the CodeRabbit parity/latency watcher now live in the standalone [`lelandg/deep-review`](https://github.com/lelandg/deep-review) repository (`D:\Documents\Code\GitHub\deep-review`).
+
 Pre-PR multi-specialist review engine for local AI coding CLIs (`codex`, `agy`, `claude`, `copilot`). Runs as a sibling to [`tools/council/`](../council/README.md) using your existing CLI subscriptions so branches arrive clean before opening or un-drafting a PR, preserving cloud review allowances.
 
 ## Quickstart

@@ -1,5 +1,7 @@
 # council
 
+> **Standalone home:** The unified `review_engine` (`deep-review` + `council`) now lives in [`lelandg/deep-review`](https://github.com/lelandg/deep-review) (`D:\Documents\Code\GitHub\deep-review`). Both copies stay compatible via `~/.config/agents/council.toml`.
+
 Send one committed change to several reviewer models and collect their
 answers. Who reviews is a config file, so adding or swapping a model is one
 edit instead of a search through every rule file.

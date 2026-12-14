@@ -5,6 +5,8 @@ argument-hint: [--profile auto|fast|standard|deep|security] [--base <ref>] [--pu
 
 Run `tools/deep-review/deep_review.py` on the current repository's committed branch before opening or un-drafting a PR so CodeRabbit receives a clean branch and uses at most 1–2 attempts.
 
+> **Note:** Active `deep-review` development (Fable + Astra routing via `--author-cli agy` and CodeRabbit watch/benchmarking) now lives in [`lelandg/deep-review`](https://github.com/lelandg/deep-review) (`D:\Documents\Code\GitHub\deep-review`).
+
 ## Steps
 
 1. **Ensure everything to review is committed.** `deep_review.py` exports `HEAD` and diffs against the base branch; uncommitted edits are ignored.
