@@ -3,6 +3,11 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.27.0] - 2026-12-14
+
+- Sync `config/council.toml` with `opus`/`fable` aliases and `agy-review`/`agy-security` councils
+- Align tool inventory docs and add pointers to standalone `lelandg/deep-review`
+
 ## [0.26.0] - 2026-12-13
 
 - `/getting-started apply` applies a Setup Studio plan, snapshotting every file before it changes; `/getting-started undo N` puts them back, and `/getting-started history` lists what changed.

@@ -1,5 +1,7 @@
 # council
 
+> **Standalone home:** The unified `review_engine` (`deep-review` + `council`) now lives in [`lelandg/deep-review`](https://github.com/lelandg/deep-review) (`D:\Documents\Code\GitHub\deep-review`). Both copies stay compatible via `~/.config/agents/council.toml`.
+
 Send one committed change to several reviewer models and collect their
 answers. Who reviews is a config file, so adding or swapping a model is one
 edit instead of a search through every rule file.
@@ -11,7 +13,7 @@ python tools/council/council.py review --repo /path/to/repo --council security -
 python tools/council/council.py review --repo /path/to/repo --members astra,claude --purpose "Fix the retry loop"
 python tools/council/council.py review --repo /path/to/repo --members astra@xhigh,neon@medium
 python tools/council/council.py review --repo /path/to/repo --effort low
-python tools/council/council.py review --repo /path/to/repo --member codex:gpt-6-astra@low --member opus=claude:claude-opus-5-5
+python tools/council/council.py review --repo /path/to/repo --member codex:gpt-6-astra@low --member opus=claude:opus
 python tools/council/council.py review --repo /path/to/repo --dry-run
 ```
 
