@@ -13,7 +13,7 @@ python tools/council/council.py review --repo /path/to/repo --council security -
 python tools/council/council.py review --repo /path/to/repo --members astra,claude --purpose "Fix the retry loop"
 python tools/council/council.py review --repo /path/to/repo --members astra@xhigh,neon@medium
 python tools/council/council.py review --repo /path/to/repo --effort low
-python tools/council/council.py review --repo /path/to/repo --member codex:gpt-6-astra@low --member opus=claude:claude-opus-5-5
+python tools/council/council.py review --repo /path/to/repo --member codex:gpt-6-astra@low --member opus=claude:opus
 python tools/council/council.py review --repo /path/to/repo --dry-run
 ```
 
