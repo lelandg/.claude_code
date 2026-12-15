@@ -3,6 +3,10 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.27.1] - 2026-12-15
+
+- Remove CodeRabbit PR comment harvesting (`--from-prs`) and watcher references from `tools/deep-review` and `/deep-review` command docs
+
 ## [0.27.0] - 2026-12-14
 
 - Sync `config/council.toml` with `opus`/`fable` aliases and `agy-review`/`agy-security` councils
