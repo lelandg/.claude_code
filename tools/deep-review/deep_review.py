@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -518,80 +517,10 @@ def _toml_str(value: str) -> str:
     return '"' + "".join(out) + '"'
 
 
-CODERABBIT_LOGIN = "coderabbitai[bot]"
-
-
-def parse_coderabbit_comments_for_learnings(comments: list[dict], pr_num: int) -> list[dict]:
-    """Extract learnings blocks and major resolved findings from GitHub PR comment dicts."""
-    out: list[dict] = []
-    block_re = re.compile(
-        r"Learnt from:[^\n]+\nRepo:[^\n]+\nFile:\s*([^\n:]+)[^\n]*\nTimestamp:[^\n]+\nLearning:\s*(.+?)(?=\n```)",
-        re.DOTALL,
-    )
-    major_re = re.compile(r"\*\*(?:Critical|Major)\*\*\s*·\s*\*\*[^*]+\*\*[\s\S]{0,200}?\n\n\*\*([^*\n]+)\*\*", re.M)
-    for c in comments:
-        # Anyone can comment on a public PR: only CodeRabbit's own comments
-        # may become learnings, or a stranger could seed future review prompts.
-        login = str((c.get("user") or {}).get("login", ""))
-        if login != CODERABBIT_LOGIN:
-            continue
-        body = str(c.get("body", ""))
-        path = str(c.get("path", "")).strip()
-        for m in block_re.finditer(body):
-            fpath = m.group(1).strip() or path
-            summary = " ".join(m.group(2).split())
-            if fpath and summary:
-                out.append({"paths": [fpath], "summary": summary, "source": f"PR #{pr_num}"})
-        if "Addressed" in body or "Confirmed as addressed" in body:
-            m_maj = major_re.search(body)
-            if m_maj and path:
-                out.append({"paths": [path], "summary": m_maj.group(1).strip(), "source": f"PR #{pr_num}"})
-    return out
-
-
-def _fetch_pr_comments_via_gh(owner_repo: str, pr_nums: list[int], limit: int) -> list[tuple[int, list[dict]]]:
-    gh_exe = find_cli("gh")
-    if not gh_exe:
-        raise DeepReviewError("gh CLI is required for --from-prs")
-    if not pr_nums:
-        proc = subprocess.run(
-            [gh_exe, "pr", "list", "-R", owner_repo, "--state", "all", "--limit", str(limit), "--json", "number"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-        )
-        if proc.returncode != 0:
-            raise DeepReviewError(f"gh pr list failed: {proc.stderr.strip()}")
-        pr_nums = [int(item["number"]) for item in json.loads(proc.stdout)]
-    out: list[tuple[int, list[dict]]] = []
-    for num in pr_nums:
-        proc = subprocess.run(
-            [gh_exe, "api", f"repos/{owner_repo}/pulls/{num}/comments", "--paginate", "--slurp"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-        )
-        if proc.returncode != 0:
-            raise DeepReviewError(f"gh api failed for PR #{num}: {proc.stderr.strip()}")
-        # --slurp wraps every page in one outer array: [[page1...], [page2...]]
-        pages = json.loads(proc.stdout)
-        if isinstance(pages, list):
-            out.append((num, [c for page in pages if isinstance(page, list) for c in page]))
-    return out
-
-
 def harvest_learnings(
     repo: Path,
     from_run: Path | None = None,
-    from_prs: str | None = None,
-    pr_numbers: list[int] | None = None,
-    limit: int = 10,
     apply: bool = False,
-    pr_fetcher=_fetch_pr_comments_via_gh,
 ) -> dict:
     """Collect, deduplicate, and optionally write .agents/review-learnings.toml."""
     proposed: list[dict] = []
@@ -609,9 +538,6 @@ def harvest_learnings(
                         "source": f"deep-review {from_run.name}",
                     }
                 )
-    if from_prs:
-        for num, comments in pr_fetcher(from_prs, pr_numbers or [], limit):
-            proposed.extend(parse_coderabbit_comments_for_learnings(comments, num))
 
     target = repo / LEARNINGS_PATH
     existing: list[dict] = []
@@ -740,9 +666,6 @@ def main(argv: list[str] | None = None, runner=execute) -> int:
     hl = sub.add_parser("harvest-learnings", help="extract path-scoped invariants into .agents/review-learnings.toml")
     hl.add_argument("--repo", default=".", help="target repository path")
     hl.add_argument("--from-run", help="promote critical/major findings from a local deep-review run dir")
-    hl.add_argument("--from-prs", help="GitHub owner/repo to harvest CodeRabbit learnings from")
-    hl.add_argument("--prs", help="comma-separated PR numbers (optional)")
-    hl.add_argument("--limit", type=int, default=10, help="recent PRs to scan when --prs is omitted")
     hl.add_argument("--apply", action="store_true", help="write .agents/review-learnings.toml (default: dry-run)")
 
     sub.add_parser("doctor", help="check installed CLIs, config, and specialist routing")
@@ -756,13 +679,9 @@ def main(argv: list[str] | None = None, runner=execute) -> int:
 
         if args.cmd == "harvest-learnings":
             repo = Path(args.repo).resolve()
-            pr_nums = [int(x.strip()) for x in args.prs.split(",") if x.strip()] if args.prs else []
             res = harvest_learnings(
                 repo,
                 from_run=Path(args.from_run).resolve() if args.from_run else None,
-                from_prs=args.from_prs,
-                pr_numbers=pr_nums,
-                limit=args.limit,
                 apply=args.apply,
             )
             print(f"Target: {res['target']} (added {len(res['added'])}, total {res['total']}, applied={res['applied']})")
