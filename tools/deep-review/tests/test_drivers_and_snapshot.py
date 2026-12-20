@@ -88,6 +88,24 @@ def test_the_change_cannot_plant_hooks_for_agy(tmp_path: Path, folder: str):
     assert (out / "changed-autoloaded" / folder / "hooks.json").is_file()
 
 
+def test_the_bases_own_hooks_are_not_restored(tmp_path: Path):
+    # A base hook may call a repository script, and the head may have changed that script.
+    r = init_test_repo(tmp_path)
+    (r / ".agents").mkdir()
+    (r / ".agents" / "hooks.json").write_bytes(b"{}\n")
+    (r / "check.py").write_bytes(b"x = 1\n")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "base")
+    git_sh(r, "branch", "base")
+    (r / "check.py").write_bytes(b"x = 2\n")
+    git_sh(r, "commit", "-q", "-am", "head")
+    out = tmp_path / "run-out"
+    out.mkdir()
+    change = drivers.collect_change(r, "base", "HEAD", out, drivers.resolve_range(r, "base", "HEAD"))
+    tree, _ = drivers.snapshot(r, change, out)
+    assert not (tree / ".agents").exists()
+
+
 def test_symlink_exported_as_text_not_followed(tmp_path: Path):
     r = init_test_repo(tmp_path)
     (r / "a.txt").write_bytes(b"hello\n")

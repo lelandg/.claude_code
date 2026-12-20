@@ -471,6 +471,41 @@ def test_the_change_cannot_plant_hooks_or_rules_for_agy(repo, tmp_path, folder):
     assert (shared / "changed-autoloaded" / folder / "hooks.json").is_file()
 
 
+@pytest.mark.parametrize("head_deletes_it", [False, True])
+def test_the_bases_own_hooks_are_not_restored(repo, tmp_path, head_deletes_it):
+    # A base hook may call a repository script, and the head may have changed that script.
+    (repo / ".agents").mkdir()
+    (repo / ".agents" / "hooks.json").write_text('{"x": "python check.py"}', encoding="utf-8")
+    (repo / "check.py").write_text("print(1)", encoding="utf-8")
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-q", "-m", "hook")
+    sh(repo, "branch", "-f", "base")
+    (repo / "check.py").write_text("print('changed')", encoding="utf-8")
+    if head_deletes_it:
+        (repo / ".agents" / "hooks.json").unlink()
+    sh(repo, "commit", "-q", "-am", "change the script")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    tree, _ = council.snapshot(repo, council.collect_change(repo, "base", "HEAD", shared), shared)
+    assert not (tree / ".agents").exists()
+
+
+def test_reference_index_ignores_the_users_grep_settings(repo, tmp_path):
+    for key in ("grep.heading", "grep.break", "grep.column"):
+        sh(repo, "config", key, "true")
+    sh(repo, "config", "color.grep", "always")
+    (repo / "lib.py").write_bytes(b"def compute_total(x):\n    return x\n")
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-q", "-m", "lib")
+    text = council.reference_index(repo, head_of(repo), b"+def compute_total(x):\n")
+    assert "lib.py:1:def compute_total(x):" in text
+
+
+def test_agy_error_without_a_response_keeps_its_reason():
+    assert council.unwrap_agy('{"status": "ERROR", "error": "quota exceeded"}') == (
+        "", "agy reported ERROR: quota exceeded", None)
+
+
 def test_the_agy_agent_has_only_the_read_tool(cfg_file, repo, tmp_path):
     out = tmp_path / "out"
     council.main(["--config", str(cfg_file), "review", "--repo", str(repo), "--base", "base",

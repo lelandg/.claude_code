@@ -46,6 +46,9 @@ FINDING_TEXT = ("title", "file", "detail")
 PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
 DEFAULT_TIMEOUT = 1800
 
+# agy runs the commands in <folder>/hooks.json outside its sandbox. Never in the
+# snapshot, not even the base's copy: a base hook can call a script the head changed.
+HOOK_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 AUTOLOADED = (
     "AGENTS.md",
     "AGENTS.override.md",
@@ -60,11 +63,7 @@ AUTOLOADED = (
     ".codex",
     ".gemini",
     ".copilot",
-    # agy runs the commands in <root>/hooks.json at start-up, outside its sandbox.
-    ".agents",
-    ".agent",
-    "_agents",
-    "_agent",
+    *HOOK_FOLDERS,
 )
 MATERIAL = ".deep-review"
 RESERVED_NAMES = {
@@ -819,7 +818,7 @@ def snapshot(repo: Path, change: dict, shared: Path, also_since: str | None = No
     at_base = [
         path.decode("utf-8", "surrogateescape")
         for _m, _o, path in _ls_tree(repo, base)
-        if autoloaded(path.decode("utf-8", "surrogateescape"))
+        if autoloaded(path.decode("utf-8", "surrogateescape")) not in (None, *HOOK_FOLDERS)
     ]
     for path in at_base:
         for parent in reversed(Path(path).parents[:-1]):

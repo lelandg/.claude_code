@@ -62,13 +62,14 @@ rule file names the line-up:
   PR body, put the fix on the central runbook if it needs the user (for example
   `codex login`), and go on. Re-run that member if it comes back before the
   PR lands. A failed review is never reported as a clean one.
-- PR body, one line per member: `Council review: <member> <verdict>, <n>
-  findings (<head sha>)`, or `Council review: <member> owed: <reason>`. Fix
+- PR body, one line per member: `Council review: <member>@<effort> <verdict>, <n>
+  findings (<head sha>)`, with `adversarial` after the effort for that pass, or `Council review: <member> owed: <reason>`. Fix
   each finding or answer it there, naming the member.
-- **One review per commit.** Before running the council on a PR, look in its
-  body and comments for `Council review:` or `Local review:` lines that name
-  the current head SHA. A member that already answered for that commit, at the
-  same or a higher effort, is not run again.
+- **Do not repeat a review of the same commit.** Before running the council on
+  a PR, look in its body and comments for `Council review:` lines that name
+  the current head SHA. Skip a member whose line shows the same pass at the
+  same or a higher effort. When the effort is missing, or the pass differs
+  (an adversarial pass is always its own run), run it.
 - A repo may commit `.agents/council.toml` to add members to the default
   seating or define named councils, from the members above (it is read from
   the base branch, never from the change under review). It cannot define a
@@ -320,7 +321,8 @@ below ran end to end from an untrusted directory and returned a review):
   `files.txt` in the material replace the search.
 - **agy runs `.agents/hooks.json` from the folder it starts in**, outside the
   sandbox, and obeys `.agents/rules/` (also `.agent/`, `_agents/`,
-  `_agent/`). The runner's snapshot holds the base branch's versions. Never
+  `_agent/`). The runner's snapshot leaves those folders out, the base's copy
+  too: a base hook can call a script the change edited. Never
   start agy in a checkout of a change you have not read.
 - **A denied tool exits 0 with an empty `result.md`**, the refusal on stderr.
   Empty output is a failed review, never "no findings": capture stderr and
@@ -392,12 +394,14 @@ pass `--add-dir` for a clean checkout of the head commit, that folder,
 exactly the commit the diff describes: a working tree with uncommitted
 edits would be read as if it were the change, so use a detached one made for the review
 (`git -C <repo> worktree add --detach <new folder> HEAD`, removed
-afterwards). In it, put back the base branch's version of every file an
+afterwards). In it, delete
+`.agents/`, `.agent/`, `_agents/` and `_agent/` and do not put them back (agy
+runs the hooks in them), then put back the base branch's version of every file an
 agent CLI loads by itself (the runner's `AUTOLOADED` list:
 `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`,
 `.github/copilot-instructions.md`, `.claude/settings.json`,
 `.claude/settings.local.json`, `.mcp.json`, `.vscode/mcp.json`, `.codex/`,
-`.gemini/`, `.copilot/`, `.agents/`, `.agent/`, `_agents/`, `_agent/`):
+`.gemini/`, `.copilot/`):
 remove each path, file or whole folder, then
 `git -C <new folder> checkout <remote>/<base> -- <path>` where the base has
 it (a checkout alone leaves files the change added inside a folder). Check

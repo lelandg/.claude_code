@@ -315,6 +315,11 @@ def build_prompt(
         )
     else:
         swapped = "This change does not edit any auto-loaded agent configuration file."
+    swapped += (
+        " The root folders .agents, .agent, _agents and _agent are never in the snapshot, even when the "
+        "repository has them, because a reviewer's CLI would run the hooks in them. That is expected: do "
+        "not list them under not_reviewed unless judging the change needs one."
+    )
     for name in change.get("snapshot_reserved_removed") or []:
         swapped += f" (Reserved entry {name} was omitted from snapshot; inspect via diff.)"
     skipped = change.get("snapshot_skipped") or []

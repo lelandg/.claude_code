@@ -67,9 +67,9 @@ What `council.py` does:
 
 1. Exports a byte-for-byte snapshot of `HEAD` to `<out>/tree`, swapping
    root-level auto-loaded files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
-   settings, MCP configs, and agy's `.agents/` folder, whose `hooks.json` agy
-   would run) with the base branch's versions so a change cannot
-   rewrite its own reviewer instructions or hooks.
+   settings, MCP configs) with the base branch's versions so a change cannot
+   rewrite its own reviewer instructions or hooks. agy's `.agents/` folder is
+   left out from both branches, because agy would run its `hooks.json`.
 2. Writes `change.diff`, `commits.txt`, `references.txt` (where the snapshot
    mentions each definition the diff touches), `files.txt`, `prompt.md`, and trusted rule copies
    (`rules/`) into `<out>` outside any git checkout.
@@ -161,7 +161,8 @@ If `tools/council/council.py` is unavailable:
    `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`,
    `.github/copilot-instructions.md`, `.claude/settings.json`,
    `.claude/settings.local.json`, `.mcp.json`, `.vscode/mcp.json`, `.codex/`,
-   `.gemini/`, `.copilot/`, `.agents/`, `.agent/`, `_agents/`, `_agent/`):
+   `.gemini/`, `.copilot/`; delete `.agents/`, `.agent/`, `_agents/` and
+   `_agent/` without putting them back, because agy runs the hooks in them):
    remove each path, file or whole folder, then
    `git -C <checkout-dir> checkout <remote>/<base> -- <path>` where the base
    has it. Removing first matters for folders: a checkout alone leaves files

@@ -129,14 +129,17 @@ python -m pytest -q tools/council/tests
   themselves at start-up: `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`,
   `CLAUDE.local.md`, `GEMINI.md`, `.github/copilot-instructions.md`,
   `.claude/settings*.json`, `.mcp.json`, `.vscode/mcp.json`, `.codex/`,
-  `.gemini/`, `.copilot/`, and agy's `.agents/` (also `.agent/`, `_agents/`,
-  `_agent/`), whose `hooks.json` agy runs at start-up (matched without regard to case). In the snapshot
+  `.gemini/`, `.copilot/` (matched without regard to case). In the snapshot
   those root-level paths always hold the **base branch's current** versions
   (also when only the base branch changed them), so a change
   cannot rewrite its reviewers' instructions, add a hook, or add an MCP
   server. What the change proposes for them is in `changed-autoloaded/` and
   in the diff, and the prompt says so. Nested instruction files in
   subfolders are not swapped.
+- agy's `.agents/` (also `.agent/`, `_agents/`, `_agent/`) is never in the
+  snapshot, from either branch: agy runs the commands in its `hooks.json`
+  outside the sandbox, and a base hook can call a script the change edited.
+  What a change proposes there is in `changed-autoloaded/` and the diff.
 - `rules/` holds trusted copies of your global `AGENTS.md`, your
   `~/.claude/instructions/*.md`, and the repository's rule files from the
   base branch. Copies, because a sandboxed member cannot read your home
