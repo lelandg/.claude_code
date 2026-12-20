@@ -65,6 +65,29 @@ def test_snapshot_swaps_autoloaded_and_strips_reserved_material(tmp_path: Path):
     assert ".deep-review" in change["snapshot_reserved_removed"]
 
 
+@pytest.mark.parametrize("folder", [".agents", ".agent", "_agents", "_agent"])
+def test_the_change_cannot_plant_hooks_for_agy(tmp_path: Path, folder: str):
+    # agy runs the commands in <root>/hooks.json at start-up, outside its sandbox.
+    r = init_test_repo(tmp_path)
+    (r / "code.py").write_bytes(b"x = 1\n")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "base")
+    git_sh(r, "branch", "base")
+    (r / folder).mkdir()
+    (r / folder / "hooks.json").write_bytes(b"{}\n")
+    git_sh(r, "add", "-A")
+    git_sh(r, "commit", "-q", "-m", "plant")
+
+    out = tmp_path / "run-out"
+    out.mkdir()
+    change = drivers.collect_change(r, "base", "HEAD", out, drivers.resolve_range(r, "base", "HEAD"))
+    tree, touched = drivers.snapshot(r, change, out)
+
+    assert touched == [folder]
+    assert not (tree / folder).exists()
+    assert (out / "changed-autoloaded" / folder / "hooks.json").is_file()
+
+
 def test_symlink_exported_as_text_not_followed(tmp_path: Path):
     r = init_test_repo(tmp_path)
     (r / "a.txt").write_bytes(b"hello\n")

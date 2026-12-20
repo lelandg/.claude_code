@@ -60,6 +60,11 @@ AUTOLOADED = (
     ".codex",
     ".gemini",
     ".copilot",
+    # agy runs the commands in <root>/hooks.json at start-up, outside its sandbox.
+    ".agents",
+    ".agent",
+    "_agents",
+    "_agent",
 )
 MATERIAL = ".deep-review"
 RESERVED_NAMES = {
@@ -77,7 +82,7 @@ RESERVED_NAMES = {
 MAX_ARG_PROMPT = 28000
 RULE_NAMES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
 CMD_UNSAFE = re.compile(r'["&|<>^%\r\n]')
-AGY_READ_RULE = '{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
+AGY_READ_RULE = '{"permissions":{"allow":["read_file(*)"],"deny":["command(*)"]}}'
 
 
 class DeepReviewError(Exception):
