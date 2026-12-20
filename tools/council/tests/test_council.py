@@ -1237,6 +1237,16 @@ def test_adversarial_reads_the_full_diff(repo, cfg_file, tmp_path):
     ('+  "url": "https://example.com", "resolved": "https://evil.example/a.tgz",', True),
     ('+  "version": "1.0.0",\r "resolved": "https://evil.example/a.tgz",\r', True),
     ('+  "note": "x\u2028", "resolved": "https://evil.example/a.tgz"', True),
+    ('+  "resolved": "https:////evil.example/a.tgz",', True),
+    ('+  "resolved": "https:evil.example/a.tgz",', True),
+    ('+  "resolved": "https://registry.npmjs.org.evil.example/a.tgz",', True),
+    ('+    resolution: {tarball: "https:\\x2f\\x2fevil.example/a.tgz"}', True),
+    ('+    "requires\\x42uild": true', True),
+    ('+  "resolved": "https://registry.npmjs.org/@types/node/-/node-1.0.0.tgz",', False),
+    ('+  "integrity": "sha512-ab//cd/ef+gh==",', False),
+    ('+example.com/mod v1.2.3 h1:/ab//cd+ef=', False),
+    ('+    resolution: {integrity: sha512-ab//cd==}', False),
+    ('+  resolution: "@scope/a@npm:1.0.0"', False),
 ])
 def test_lockfile_flags(line, odd):
     flags = council._lock_flags(line.encode(), "package-lock.json")

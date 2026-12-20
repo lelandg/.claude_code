@@ -109,11 +109,14 @@ LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock
 BULK_MIN_BYTES = 8000
 # Lockfile lines worth a reviewer's eye even when the section is moved out: a package
 # that does not come from a public registry, or one that runs code at install time.
-REGISTRY_HOSTS = {"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
-                  "static.crates.io", "index.crates.io", "rubygems.org", "proxy.golang.org"}
-LOCK_URL = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^/\\?#\s\"'@]*@)*([^/\\?#\s\"':@]+)", re.IGNORECASE)
-LOCK_ODD = re.compile(r"\bgit\+|\bgit@|\bgithub:|\bfile:|\blink:|\bhttp://|hasInstallScript|requiresBuild"
-                      r"|\\[u/]", re.IGNORECASE)     # an escaped character can spell a URL the checks above miss
+# The test runs the safe way round: plain registry URLs are taken out of the line, and
+# whatever still looks like a source is flagged. Listing the odd spellings instead
+# always missed one (extra slashes, "?@host", YAML \x2f).
+REGISTRY_URL = re.compile(r"https://(?:registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org|files\.pythonhosted\.org"
+                          r"|static\.crates\.io|index\.crates\.io|rubygems\.org|proxy\.golang\.org)/[^\s\"'\\]*")
+# go.sum writes "h1:" before a base64 hash, which may start with a slash.
+LOCK_ODD = re.compile(r"\\|(?<!\bh1):/|\bhttps?:|\bgit[+@:]|\b(?:github|gitlab|bitbucket|gist|file|link|portal|patch|exec):"
+                      r"|hasInstallScript|requiresBuild", re.IGNORECASE)
 # Not odd in itself: npm records each package's funding page. Only when it is all
 # the line holds, and never in Pipfile.lock, where "url" is the package index.
 LOCK_NOISE = re.compile(r'\+\s*"(?:url|funding)": "https://[^"\\]*",?')
@@ -567,9 +570,7 @@ def _lock_flags(section: bytes, path: str) -> list[str]:
     for line in section.decode("utf-8", "replace").split("\n"):
         line = " ".join(line.splitlines())
         if line.startswith("+") and not line.startswith("+++ ") and (pipfile or not LOCK_NOISE.fullmatch(line)):
-            text = line.replace(CRATES_IO, "")
-            hosts = {h.lower() for h in LOCK_URL.findall(text)}
-            if hosts - REGISTRY_HOSTS or LOCK_ODD.search(text):
+            if LOCK_ODD.search(REGISTRY_URL.sub("", line.replace(CRATES_IO, ""))):
                 out.append(line[:MAX_REF_LINE])
     return out
 
