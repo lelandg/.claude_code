@@ -3,6 +3,12 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.28.0] - 2026-12-20
+
+- Security: a change under review can no longer run hooks or plant rules through agy's `.agents/` folders
+- Neon council reviews use about 39% fewer uncached input tokens and no longer start subagents
+- The council summary shows agy's token use
+
 ## [0.27.1] - 2026-12-15
 
 - Remove CodeRabbit PR comment harvesting (`--from-prs`) and watcher references from `tools/deep-review` and `/deep-review` command docs
