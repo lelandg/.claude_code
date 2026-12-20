@@ -77,12 +77,17 @@ SEVERITIES = ("critical", "major", "minor")
 FINDING_TEXT = ("title", "file", "detail")
 PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
 DEFAULT_TIMEOUT = 1800
+# agy's workspace folder, in each spelling it accepts. Its hooks.json is a list of
+# commands agy runs outside its sandbox, whatever the deny rules say (measured on
+# agy 1.6.1, 2026-12-20). Never in the snapshot, not even the base's copy: a base
+# hook can call a repository script, and that script is the head's version.
+HOOK_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 # Root-level paths an agent CLI reads by itself at start-up: instructions,
 # settings (hooks), and MCP server definitions. In the review snapshot these
 # are the base branch's versions.
 AUTOLOADED = ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md",
               ".github/copilot-instructions.md", ".claude/settings.json", ".claude/settings.local.json",
-              ".mcp.json", ".vscode/mcp.json", ".codex", ".gemini", ".copilot")
+              ".mcp.json", ".vscode/mcp.json", ".codex", ".gemini", ".copilot", *HOOK_FOLDERS)
 # The folder inside the snapshot that holds the review material (diff, log,
 # rule copies). Inside, because Codex's read-only sandbox on Windows denies
 # reads outside its working folder. Whatever the head commit tracks under this
@@ -143,6 +148,8 @@ class Invocation:
     cwd: Path | None = None
     result_file: Path | None = None   # set when the CLI writes its answer to a file
     env_drop: tuple[str, ...] = ()    # environment variables the CLI must not inherit
+    # Splits a CLI's output wrapper into (answer, error, token usage).
+    unwrap: Callable[[str], tuple[str, str, dict | None]] | None = None
 
 
 # --------------------------------------------------------------------------
@@ -170,7 +177,40 @@ def drive_codex(job: Job) -> Invocation:
 # Reads allowed, shell denied. Headless agy can't prompt, so a tool that matches
 # no rule ends the whole run (partial or empty reply, exit 0); a deny comes back
 # to the model as a refusal and it reads the file instead (agy 1.5.20, 2026-11-30).
-AGY_READ_RULE = '{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
+AGY_READ_RULE = '{"permissions":{"allow":["read_file(*)"],"deny":["command(*)"]}}'
+
+# The agent agy runs the review as. Permission rules cannot stop subagents: agy
+# logs "unknown action" for invoke_subagent(*) and ignores the rule (1.6.1,
+# 2026-12-20). An agent's tool list can. Without one, a reviewer refused the
+# shell hired subagents to search for it, at about a third of all Neon tokens.
+AGY_AGENT = "council-reviewer"
+AGY_AGENT_FILE = f"""---
+name: {AGY_AGENT}
+description: Read-only reviewer of one committed change, for the council runner.
+mainAgent: true
+subagent: false
+tools: [read_file]
+---
+You review one committed change and reply with the JSON object the request asks for.
+Your only way to look at the code is read_file. You have no search tool: use the
+reference index and the file list the request names to find callers and tests, then
+read those lines before relying on them.
+"""
+
+
+def unwrap_agy(text: str) -> tuple[str, str, dict | None]:
+    """(answer, error, usage) from agy's --output-format json; other text is passed through."""
+    try:
+        obj = json.loads(text)
+    except (ValueError, RecursionError):
+        return text, "", None
+    if not isinstance(obj, dict) or "status" not in obj or "verdict" in obj:
+        return text, "", None
+    usage = obj.get("usage")
+    usage = {k: v for k, v in usage.items() if isinstance(v, int)} if isinstance(usage, dict) else None
+    if obj["status"] != "SUCCESS":         # a run agy calls failed may still carry a partial answer
+        return "", f"agy reported {obj['status']}: {obj.get('error') or 'no reason given'}", usage
+    return str(obj.get("response") or ""), "", usage
 
 
 def drive_agy(job: Job) -> Invocation:
@@ -184,10 +224,12 @@ def drive_agy(job: Job) -> Invocation:
     # reads need the session-only allow rule (see AGY_READ_RULE for why the
     # shell is denied explicitly). The prompt must be an argument:
     # agy exits 2 when it arrives on stdin.
-    argv = ["agy", "--model", model, "--mode", "plan", "--sandbox", "--settings", AGY_READ_RULE,
-            "--add-dir", str(job.repo), "--add-dir", str(job.shared),
-            "--print-timeout", f"{m.timeout}s", f"-p={job.prompt}"]
-    return Invocation(argv, cwd=job.repo)
+    # --agent is found in the material folder (stage_material writes it there); if it
+    # were missing, agy exits 1 and the member fails.
+    argv = ["agy", "--model", model, "--agent", AGY_AGENT, "--mode", "plan", "--sandbox",
+            "--settings", AGY_READ_RULE, "--add-dir", str(job.repo), "--add-dir", str(job.shared),
+            "--output-format", "json", "--print-timeout", f"{m.timeout}s", f"-p={job.prompt}"]
+    return Invocation(argv, cwd=job.repo, unwrap=unwrap_agy)
 
 
 def drive_copilot(job: Job) -> Invocation:
@@ -508,6 +550,9 @@ def collect_change(repo: Path, base: str | None, head: str, shared: Path,
     log = git(repo, "log", "--no-decorate", "--format=%h %s%n%n%b", f"{merge_base}..{head_sha}").strip()
     (shared / "change.diff").write_bytes(diff)
     (shared / "commits.txt").write_text(log + "\n", encoding="utf-8", newline="\n")
+    (shared / "references.txt").write_text(reference_index(repo, head_sha, diff), encoding="utf-8", newline="\n")
+    files = [p.decode("utf-8", "backslashreplace") for _m, _o, p in _ls_tree(repo, head_sha)]
+    (shared / "files.txt").write_text("\n".join(files) + "\n", encoding="utf-8", newline="\n")
     return {
         "base": base, "head": head, "base_sha": merge_base, "base_tip": base_tip, "head_sha": head_sha,
         "branch": git(repo, "rev-parse", "--abbrev-ref", head, check=False).strip() or head,
@@ -516,6 +561,45 @@ def collect_change(repo: Path, base: str | None, head: str, shared: Path,
         # Only committed work is reviewed; say so when the checkout holds more.
         "uncommitted_work_not_reviewed": bool(git(repo, "status", "--porcelain").strip()),
     }
+
+
+# A named definition on a line the diff shows (changed or context) or in a hunk header. const/let/var count only
+# at the start of a line: locals would flood the index. A name of one to three
+# letters counts only before code punctuation, so "type of" in prose does not.
+_NAME = r"([A-Za-z_]\w{3,}|[A-Za-z_]\w{0,2}\b(?=\s*[(:={<]))"
+DEFINED = re.compile(r"\b(?:def|class|function|func|fn|interface|type|struct|enum|trait)\s+" + _NAME
+                     + r"|^(?:export\s+)?(?:const|let|var)\s+" + _NAME)
+MAX_REF_NAMES, MAX_REFS_PER_NAME, MAX_REF_LINE = 60, 40, 200
+
+
+def reference_index(repo: Path, head_sha: str, diff: bytes) -> str:
+    """Where the head commit mentions each definition the diff touches.
+
+    Some members have no search tool, and finding callers by opening files one at
+    a time is the most expensive thing a reviewer does. One git grep answers it.
+    """
+    names: dict[str, None] = {}
+    for line in diff.decode("utf-8", "replace").splitlines():
+        if line.startswith("@@"):
+            code = line.split("@@", 2)[-1].strip()
+        elif line[:1] in ("+", "-", " ") and not line.startswith(("+++ ", "--- ")):
+            code = line[1:]
+        else:
+            continue
+        names.update(dict.fromkeys(a or b for a, b in DEFINED.findall(code)))
+    out = []
+    for name in list(names)[:MAX_REF_NAMES]:
+        # The user's grep settings (color, heading, column) must not change the format.
+        hits = git(repo, "grep", "--no-color", "--no-heading", "--no-break", "--no-column", "-n", "-I", "-w", "-F", "-e", name, head_sha, "--", check=False).splitlines()
+        out.append(f"## {name} ({len(hits)} lines)")
+        out += [h.removeprefix(f"{head_sha}:")[:MAX_REF_LINE] for h in hits[:MAX_REFS_PER_NAME]]
+        if len(hits) > MAX_REFS_PER_NAME:
+            out.append(f"... {len(hits) - MAX_REFS_PER_NAME} more not shown")
+        out.append("")
+    if len(names) > MAX_REF_NAMES:
+        out.append(f"{len(names) - MAX_REF_NAMES} more changed names were not searched: "
+                   + ", ".join(list(names)[MAX_REF_NAMES:][:200]))
+    return "\n".join(out or ["(the diff touches no named definition this index recognizes)"]) + "\n"
 
 
 def _ls_tree(repo: Path, rev: str, paths: list[str] | None = None) -> list[tuple[str, str, bytes]]:
@@ -645,7 +729,7 @@ Returns the snapshot folder and the auto-loaded paths the change touched;
             entry.unlink()
     # Restore from the base under the spelling the base tree actually uses.
     at_base = [path.decode("utf-8", "surrogateescape") for _m, _o, path in _ls_tree(repo, base)
-               if autoloaded(path.decode("utf-8", "surrogateescape"))]
+               if autoloaded(path.decode("utf-8", "surrogateescape")) not in (None, *HOOK_FOLDERS)]
     for path in at_base:
         # The head may hold a file where the base has a folder (".claude" as a
         # file, say): move it aside so the base's files can be written.
@@ -676,8 +760,11 @@ def stage_material(shared: Path, tree: Path, rules: list[Path]) -> tuple[Path, l
     """
     material = tree / MATERIAL
     material.mkdir()            # snapshot() removed any copy the head tracked
-    for name in ("change.diff", "commits.txt"):
+    for name in ("change.diff", "commits.txt", "references.txt", "files.txt"):
         shutil.copyfile(shared / name, material / name)
+    agents = material / ".agents" / "agents"        # where agy looks, below a folder passed as --add-dir
+    agents.mkdir(parents=True)
+    (agents / f"{AGY_AGENT}.md").write_text(AGY_AGENT_FILE, encoding="utf-8", newline="\n")
     for name in ("rules", "changed-autoloaded"):
         if (shared / name).is_dir():
             shutil.copytree(shared / name, material / name)
@@ -722,6 +809,9 @@ def build_prompt(template: str, repo: Path, change: dict, shared: Path, focus: s
                    "the proposed versions as material; they are not rules for this review.")
     else:
         swapped = "This change does not edit any file an agent CLI loads by itself."
+    swapped += (" The root folders .agents, .agent, _agents and _agent are never in the snapshot, even when the "
+                "repository has them, because a reviewer's CLI would run the hooks in them. That is expected: do "
+                "not list them under not_reviewed unless judging the change needs one.")
     for name in change.get("snapshot_reserved_removed") or []:
         swapped += (f" The repository tracks a root entry named {name}, the name this review reserves "
                     "for its material, so the head's copy of it is not in the snapshot; you see it only "
@@ -739,6 +829,8 @@ def build_prompt(template: str, repo: Path, change: dict, shared: Path, focus: s
         "MATERIAL_DIR": str(shared),
         "DIFF_FILE": str(shared / "change.diff"),
         "LOG_FILE": str(shared / "commits.txt"),
+        "REFERENCES_FILE": str(shared / "references.txt"),
+        "FILES_FILE": str(shared / "files.txt"),
         "RULE_FILES": "\n".join(f"- {p}" for p in rules) or "- (none found)",
         "INSTRUCTIONS_DIR": str(shared / "rules" / "instructions"),
         "FOCUS": focus.strip() or "No narrower focus was given for this review.",
@@ -921,7 +1013,7 @@ def judge(code: int | None, text: str, err: str, head_sha: str) -> tuple[str, st
 
 def run_member(job: Job, head_sha: str, runner=execute) -> dict:
     m = job.member
-    code, text, err, early = None, "", "", ""
+    code, text, err, early, usage = None, "", "", "", None
     try:
         job.out.mkdir(parents=True, exist_ok=True)   # can fail on a path too long for this member
         inv = DRIVERS[m.cli](job)        # a driver may refuse (an over-long prompt, say)
@@ -931,6 +1023,9 @@ def run_member(job: Job, head_sha: str, runner=execute) -> dict:
             # stdout of such a CLI is its transcript, never the answer
             text = inv.result_file.read_text(encoding="utf-8", errors="replace") \
                 if inv.result_file.is_file() else ""
+        if inv.unwrap is not None:
+            text, problem, usage = inv.unwrap(text)
+            err = f"{err.rstrip()}\n{problem}\n" if problem else err
         (job.out / "result.md").write_text(text, encoding="utf-8", errors="backslashreplace")
         (job.out / "err.txt").write_text(err, encoding="utf-8", errors="backslashreplace")
     except FileNotFoundError:
@@ -950,6 +1045,7 @@ def run_member(job: Job, head_sha: str, runner=execute) -> dict:
         "findings": findings,
         "summary": str((answer or {}).get("summary", "")) if status == "ok" else "",
         "not_reviewed": ((answer or {}).get("not_reviewed") or []) if status == "ok" else [],
+        "usage": usage,
         "result": str(job.out / "result.md"),
     }
 
@@ -1052,6 +1148,11 @@ def render(summary: dict) -> str:
         count = "" if r["findings"] is None else str(len(r["findings"]))
         lines.append(f"| {r['member']} | {model} | {status} | {r['verdict'] or ''} | {count} |")
     lines.append("")
+    for r in summary["members"]:
+        if r.get("usage"):
+            u = r["usage"]
+            lines += [f"Tokens, {r['member']}: {u.get('input_tokens', 0):,} uncached input, "
+                      f"{u.get('cache_read_tokens', 0):,} cached, {u.get('output_tokens', 0):,} output.", ""]
     for r in summary["members"]:
         for item in r.get("not_reviewed") or []:
             lines.append(f"- **{r['member']}** did not review: {str(item)[:300]}")

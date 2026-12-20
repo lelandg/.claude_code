@@ -68,8 +68,10 @@ What `council.py` does:
 1. Exports a byte-for-byte snapshot of `HEAD` to `<out>/tree`, swapping
    root-level auto-loaded files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
    settings, MCP configs) with the base branch's versions so a change cannot
-   rewrite its own reviewer instructions or hooks.
-2. Writes `change.diff`, `commits.txt`, `prompt.md`, and trusted rule copies
+   rewrite its own reviewer instructions or hooks. agy's `.agents/` folder is
+   left out from both branches, because agy would run its `hooks.json`.
+2. Writes `change.diff`, `commits.txt`, `references.txt` (where the snapshot
+   mentions each definition the diff touches), `files.txt`, `prompt.md`, and trusted rule copies
    (`rules/`) into `<out>` outside any git checkout.
 3. Invokes `agy` read-only inside `<out>/tree`, validates the returned JSON
    verdict, and writes `<out>/summary.md`, `<out>/summary.json`, and
@@ -94,15 +96,16 @@ Let `council.py` prepare the snapshot and prompt in an empty folder `O`
 R=/abs/path/to/repo; O=/abs/scratch/neon-run
 python3 /path/to/.claude_code/tools/council/council.py review --repo "$R" --members neon --dry-run --out "$O"
 # Stop here unless that exited 0
-S='{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
+S='{"permissions":{"allow":["read_file(*)"],"deny":["command(*)"]}}'
 mkdir -p "$O/neon"
 ( cd "$O/tree" && agy \
   --model gemini-4-neon-high \
+  --agent council-reviewer \
   --mode plan \
   --sandbox \
   --settings "$S" \
   --add-dir "$O/tree" \
-  --add-dir "$O" \
+  --add-dir "$O/tree/.council-review" \
   --print-timeout 1800s \
   -p="$(cat "$O/prompt.md")" \
   > "$O/neon/result.md" 2> "$O/neon/err.txt" )
@@ -124,11 +127,11 @@ broken JSON. Run this in `pwsh` 7.3 or later, and don't set
 $R = 'C:\abs\path\to\repo'; $O = 'C:\abs\scratch\neon-run'
 python C:\path\to\.claude_code\tools\council\council.py review --repo $R --members neon --dry-run --out $O
 # Stop here unless $LASTEXITCODE is 0
-$S = '{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
+$S = '{"permissions":{"allow":["read_file(*)"],"deny":["command(*)"]}}'
 New-Item -ItemType Directory -Force "$O\neon" | Out-Null
 Push-Location "$O\tree"
-agy --model gemini-4-neon-high --mode plan --sandbox --settings $S `
-  --add-dir "$O\tree" --add-dir $O --print-timeout 1800s `
+agy --model gemini-4-neon-high --agent council-reviewer --mode plan --sandbox --settings $S `
+  --add-dir "$O\tree" --add-dir "$O\tree\.council-review" --print-timeout 1800s `
   -p="$(Get-Content -Raw "$O\prompt.md")" `
   > "$O\neon\result.md" 2> "$O\neon\err.txt"
 Pop-Location
@@ -158,7 +161,8 @@ If `tools/council/council.py` is unavailable:
    `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`,
    `.github/copilot-instructions.md`, `.claude/settings.json`,
    `.claude/settings.local.json`, `.mcp.json`, `.vscode/mcp.json`, `.codex/`,
-   `.gemini/`, `.copilot/`):
+   `.gemini/`, `.copilot/`; delete `.agents/`, `.agent/`, `_agents/` and
+   `_agent/` without putting them back, because agy runs the hooks in them):
    remove each path, file or whole folder, then
    `git -C <checkout-dir> checkout <remote>/<base> -- <path>` where the base
    has it. Removing first matters for folders: a checkout alone leaves files
@@ -181,8 +185,9 @@ If `tools/council/council.py` is unavailable:
 | Flag | Value / Notes |
 |---|---|
 | `--model` | `gemini-4-neon-low`, `gemini-4-neon-medium`, `gemini-4-neon-high` (default for reviews), `gemini-4-neon-xhigh` (adversarial/security pass). Effort is part of the model ID; there is no `max` or `ultra`. |
+| `--agent council-reviewer` | Runs the agent the runner writes to `.council-review/.agents/agents/`; its only file tool is `read_file`, so no subagents, shell or web search. A deny rule cannot do this: agy ignores `invoke_subagent(*)` as an unknown action. Exits 1 if the definition is missing. |
 | `--mode plan --sandbox` | Read-only enforcement. Never pass `--dangerously-skip-permissions` or `--mode accept-edits\|auto` on a review. |
-| `--settings` | `'{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'` — session-only rules: the allow rule is required in headless mode outside `trustedWorkspaces` (path-scoped globs failed in testing), and the explicit shell deny keeps a stray `ls`/`git` attempt from ending the run (see troubleshooting). |
+| `--settings` | `'{"permissions":{"allow":["read_file(*)"],"deny":["command(*)"]}}'` — session-only rules: the allow rule is required in headless mode outside `trustedWorkspaces` (path-scoped globs failed in testing), and the explicit shell deny keeps a stray `ls`/`git` attempt from ending the run (see troubleshooting). |
 | `--add-dir` | `agy` has no `-C` flag; pass every directory it may read (snapshot/checkout dir and scratch/diff dir) as absolute paths. |
 | `--print-timeout` | `1800s` (or member timeout) — bounds the run. `agy`'s default is `0s` (wait until the turn completes), so without it a hung review never returns. |
 | `-p="<text>"` | Prompt passed as an argument, not on stdin. |
@@ -203,12 +208,10 @@ Measured against `agy` 1.5.16 (Windows) and 1.5.13 (WSL) on 2026-11-24/25:
   to. An explicit `"deny":["command(*)"]` comes back to the model as a
   refusal, and it reads the files instead. Never fix this with
   `--dangerously-skip-permissions`.
-- **No directory listing in plan + sandbox (agy 1.5.20):** the session
-  exposes only `read_file` and `run_command` (plus `invoke_subagent`), so
-  with the shell denied Neon cannot enumerate folders. It reads files by
-  path from `change.diff` and what those files reference, and may say
-  "directory listing was unavailable" in its summary. `list_dir(*)` stays
-  in the allow rule for versions or modes that have the tool.
+- **No directory listing or search:** the review agent has only `read_file`,
+  so Neon cannot enumerate folders or grep. `files.txt` and `references.txt`
+  in the review material stand in for both. (`list_dir` is not a permission
+  action: agy logs "unknown action" and ignores a rule that names it.)
 - **Prompt must use `-p="..."`, not stdin:** piping into `-p` exits `2`. On
   Windows, the 32,767-character command-line limit applies; `council.py`
   enforces `MAX_ARG_PROMPT = 28000` characters (`--purpose` + `--focus` must

@@ -136,12 +136,16 @@ python -m pytest -q tools/council/tests
   server. What the change proposes for them is in `changed-autoloaded/` and
   in the diff, and the prompt says so. Nested instruction files in
   subfolders are not swapped.
+- agy's `.agents/` (also `.agent/`, `_agents/`, `_agent/`) is never in the
+  snapshot, from either branch: agy runs the commands in its `hooks.json`
+  outside the sandbox, and a base hook can call a script the change edited.
+  What a change proposes there is in `changed-autoloaded/` and the diff.
 - `rules/` holds trusted copies of your global `AGENTS.md`, your
   `~/.claude/instructions/*.md`, and the repository's rule files from the
   base branch. Copies, because a sandboxed member cannot read your home
   directory.
 - `tree/.council-review/` is where the members read the review material:
-  `change.diff`, `commits.txt`, `rules/` and `changed-autoloaded/`, copied
+  `change.diff`, `commits.txt`, `references.txt`, `files.txt`, `rules/` and `changed-autoloaded/`, copied
   there from the results folder (whose copies stay as the run's record). It
   sits inside the snapshot because each member's working folder is `tree/`,
   and Codex's read-only sandbox on Windows denies reads outside its working
@@ -153,7 +157,8 @@ python -m pytest -q tools/council/tests
   `summary.md` says so.
 
 Each member runs with its CLI's read-only mode: Codex `-s read-only` with no
-MCP servers; agy `--mode plan --sandbox`; Copilot with only the read tool
+MCP servers; agy `--mode plan --sandbox` as an agent whose only file tool is
+`read_file` (so it cannot start subagents, which its deny rules do not stop); Copilot with only the read tool
 allowed, no custom instructions and nothing it can ask to approve; Claude
 Code with only Read, Grep and Glob, no MCP servers and user settings only.
 These are the CLIs' own controls: the runner cannot make a CLI safer than its
@@ -167,6 +172,18 @@ fails with a message saying so.
 
 The results folder must be outside any git checkout: a CLI started below a
 checkout loads that checkout's rule files from the parent folders.
+
+## Search without a search tool
+
+Some members (agy) cannot grep. `references.txt` lists, for each function, class
+or type the diff touches, the lines of the head commit that mention it;
+`files.txt` lists every path. It is a text search with caps (60 names, 40 lines
+each), and it says where it was cut.
+
+## Token use
+
+agy reports its tokens; `summary.md` prints them and `summary.json` keeps them
+under `usage`. `agy usage` shows the quota **remaining**.
 
 ## Known limits
 

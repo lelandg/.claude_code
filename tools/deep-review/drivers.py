@@ -46,6 +46,9 @@ FINDING_TEXT = ("title", "file", "detail")
 PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
 DEFAULT_TIMEOUT = 1800
 
+# agy runs the commands in <folder>/hooks.json outside its sandbox. Never in the
+# snapshot, not even the base's copy: a base hook can call a script the head changed.
+HOOK_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 AUTOLOADED = (
     "AGENTS.md",
     "AGENTS.override.md",
@@ -60,6 +63,7 @@ AUTOLOADED = (
     ".codex",
     ".gemini",
     ".copilot",
+    *HOOK_FOLDERS,
 )
 MATERIAL = ".deep-review"
 RESERVED_NAMES = {
@@ -77,7 +81,7 @@ RESERVED_NAMES = {
 MAX_ARG_PROMPT = 28000
 RULE_NAMES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
 CMD_UNSAFE = re.compile(r'["&|<>^%\r\n]')
-AGY_READ_RULE = '{"permissions":{"allow":["read_file(*)","list_dir(*)"],"deny":["command(*)"]}}'
+AGY_READ_RULE = '{"permissions":{"allow":["read_file(*)"],"deny":["command(*)"]}}'
 
 
 class DeepReviewError(Exception):
@@ -814,7 +818,7 @@ def snapshot(repo: Path, change: dict, shared: Path, also_since: str | None = No
     at_base = [
         path.decode("utf-8", "surrogateescape")
         for _m, _o, path in _ls_tree(repo, base)
-        if autoloaded(path.decode("utf-8", "surrogateescape"))
+        if autoloaded(path.decode("utf-8", "surrogateescape")) not in (None, *HOOK_FOLDERS)
     ]
     for path in at_base:
         for parent in reversed(Path(path).parents[:-1]):
