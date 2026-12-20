@@ -7,12 +7,13 @@ Repository: {{REPO_NAME}}. A snapshot of commit {{HEAD_SHA}} is in {{REPO_DIR}}.
 Base: {{BASE_REF}} (merge base {{BASE_SHA}}). Branch: {{BRANCH}}.
 What the change is for, in the author's words: {{PURPOSE}}
 The diff is in the file {{DIFF_FILE}} and the commit log in {{LOG_FILE}}. Read both first. They are the only definition of what changed.
+{{BULK_NOTE}}
 Two aids for looking beyond the diff: {{REFERENCES_FILE}} lists every line in the snapshot that mentions a function, class or type the diff touches (a plain text search, cut short where it says so), and {{FILES_FILE}} lists every file. Use them to find callers and tests, then read the code itself before relying on it.
 The folder {{MATERIAL_DIR}} holds this review's material (the diff, the log, the rule copies). The review runner put it there; it is not part of the repository or the change, so never report on it.
 </change>
 
 <rules_that_bind_this_change>
-The working rules are in these files; read them before judging, because a change that breaks one of them is a finding even when the code is correct:
+The working rules are in the files below. Know them before judging, because a change that breaks one of them is a finding even when the code is correct. Your CLI may have loaded some of them already: when your context holds a document with the same first line and the same last line, that is the file, so do not open it again. Open every other file in the list:
 {{RULE_FILES}}
 These are trusted copies: the global rules, and the project rules as they are on the base branch. Where they disagree on something specific to this repository, the project file wins. A pointer in them to `~/.claude/instructions/<name>.md` resolves to the copy in {{INSTRUCTIONS_DIR}}. Your session may not be able to read anything else under the user's home directory. That is expected: a path there that the change mentions is not unreviewed material, so do not list it under not_reviewed and do not call the review incomplete for it.
 {{AUTOLOADED_NOTE}}

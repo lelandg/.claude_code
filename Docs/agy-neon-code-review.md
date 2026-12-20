@@ -70,7 +70,8 @@ What `council.py` does:
    settings, MCP configs) with the base branch's versions so a change cannot
    rewrite its own reviewer instructions or hooks. agy's `.agents/` folder is
    left out from both branches, because agy would run its `hooks.json`.
-2. Writes `change.diff`, `commits.txt`, `references.txt` (where the snapshot
+2. Writes `change.diff`, `bulk.diff` (large lockfile and generated sections,
+   when there are any), `commits.txt`, `references.txt` (where the snapshot
    mentions each definition the diff touches), `files.txt`, `prompt.md`, and trusted rule copies
    (`rules/`) into `<out>` outside any git checkout.
 3. Invokes `agy` read-only inside `<out>/tree`, validates the returned JSON

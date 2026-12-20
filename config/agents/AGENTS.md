@@ -207,7 +207,8 @@ Gates before merge, by the riskiest thing the change touches:
 | Bug fix / behavior change | the above + a regression test + full build |
 | New feature, auth, billing, data model / migration, admin UI, infra | the above + full test suite + end-to-end run in the project's **agent test environment** (never production), with evidence (test report, screenshots) in the PR |
 
-- **Review council on every PR, before opening it:** every seated member
+- **Review council on every PR, before opening it** (not dependency-only PRs:
+  evaluate those yourself, same guide): every seated member
   reviews the committed branch against the PR's base, read-only. The members
   are data, not this file: `~/.config/agents/council.toml` (default: Codex
   GPT-6 Astra and Gemini 4 Neon through `agy`); a repo's `AGENTS.md` may add
