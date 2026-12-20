@@ -101,6 +101,28 @@ RESERVED_NAMES = {"tree", "rules", "changed-autoloaded", "con", "prn", "aux", "n
 # prompt as an argument.
 MAX_ARG_PROMPT = 28000
 RULE_NAMES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
+# Files a package manager writes. Exact names only, so a source file cannot pass as one.
+LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "poetry.lock",
+             "uv.lock", "pdm.lock", "pipfile.lock", "cargo.lock", "gemfile.lock",
+             "packages.lock.json", "go.sum"}
+# A lockfile or generated section smaller than this stays in change.diff.
+BULK_MIN_BYTES = 8000
+# Lockfile lines worth a reviewer's eye even when the section is moved out: a package
+# that does not come from a public registry, or one that runs code at install time.
+# The test runs the safe way round: plain registry URLs are taken out of the line, and
+# whatever still looks like a source is flagged. Listing the odd spellings instead
+# always missed one (extra slashes, "?@host", YAML \x2f).
+REGISTRY_URL = re.compile(r"https://(?:registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org|files\.pythonhosted\.org"
+                          r"|static\.crates\.io|index\.crates\.io|rubygems\.org|proxy\.golang\.org)/[^\s\"'\\]*")
+# go.sum writes "h1:" before a base64 hash, which may start with a slash.
+LOCK_ODD = re.compile(r"\\|(?<!\bh1):/|\bhttps?:|\bgit[+@:]|\b(?:github|gitlab|bitbucket|gist|file|link|portal|patch|exec):"
+                      r"|hasInstallScript|requiresBuild", re.IGNORECASE)
+# Not odd in itself: npm records each package's funding page. Only when it is all
+# the line holds, and never in Pipfile.lock, where "url" is the package index.
+LOCK_NOISE = re.compile(r'\+\s*"(?:url|funding)": "https://[^"\\]*",?')
+# Cargo writes this for every ordinary crates.io package.
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+MAX_LOCK_FLAGS = 20
 ADVERSARIAL = (
     "Adversarial pass. Assume the change is wrong and look for the way it fails: a caller who is "
     "not who they claim, a request replayed or reordered, a migration interrupted halfway, a "
@@ -529,8 +551,81 @@ def base_overlay(repo: Path, base_sha: str) -> tuple[str, str] | None:
     return git(repo, "show", f"{base_sha}:{path}"), f"{path} at base {base_sha[:12]}"
 
 
+def _generated_at_base(repo: Path, base_tip: str, path: str) -> bool:
+    """Whether the base branch's copy of a file says a program writes it.
+
+    Read from the base, never the head: a change must not be able to label its
+    own code as generated. A file that is new in the change is never generated.
+    """
+    top = " ".join(git(repo, "show", f"{base_tip}:{path}", check=False)[:1000].splitlines()[:5]).lower()
+    return "generated" in top and "do not edit" in top
+
+
+def _lock_flags(section: bytes, path: str) -> list[str]:
+    """Added lines that name an unusual source. A text check: it misses what it has no pattern for."""
+    pipfile = path.lower().endswith("pipfile.lock")
+    out = []
+    # Git ends a line at \\n only. str.splitlines() also breaks at \\r and others, and the
+    # rest of such a line has no "+" in front, so it would go unchecked.
+    for line in section.decode("utf-8", "replace").split("\n"):
+        line = " ".join(line.splitlines())
+        if line.startswith("+") and not line.startswith("+++ ") and (pipfile or not LOCK_NOISE.fullmatch(line)):
+            if LOCK_ODD.search(REGISTRY_URL.sub("", line.replace(CRATES_IO, ""))):
+                out.append(line[:MAX_REF_LINE])
+    return out
+
+
+def split_bulk(repo: Path, base_tip: str, diff: bytes, paths: list[str]) -> tuple[bytes, bytes, list[dict]]:
+    """(diff to read, bulk diff, what was moved).
+
+    Large lockfile and generated sections cost every member tokens on every
+    turn. They move to a second file; a stub stays in their place, so a moved
+    section is never invisible. When nothing else changed, nothing moves.
+    """
+    # Every content line of a diff starts with a space, +, - or \\, so this
+    # marker at the start of a line is always a real section header.
+    sections = re.split(rb"(?m)^(?=diff --git )", diff)
+    if sections and not sections[0]:
+        sections = sections[1:]
+    if len(sections) != len(paths):              # unsure which section is whose: move nothing
+        return diff, b"", []
+    kinds = []
+    for section, path in zip(sections, paths):
+        kind = None
+        if len(section) >= BULK_MIN_BYTES and b"\n@@ " in section:
+            if path.rsplit("/", 1)[-1].lower() in LOCKFILES:
+                kind = "lockfile"
+            elif _generated_at_base(repo, base_tip, path):
+                kind = "generated file"
+        kinds.append(kind)
+    if all(kinds):
+        return diff, b"", []
+    keep, bulk, moved, line = [], [], [], 1
+    for section, path, kind in zip(sections, paths, kinds):
+        if not kind:
+            keep.append(section)
+            continue
+        head, _, body = section.partition(b"\n@@ ")
+        rows = (b"@@ " + body).split(b"\n")
+        added, removed = (sum(r.startswith(c) for r in rows) for c in (b"+", b"-"))
+        count = section.count(b"\n")
+        note = [f"# council: {kind}, +{added} -{removed} lines, moved to bulk.diff lines {line}-{line + count - 1}"]
+        if kind == "lockfile":
+            flags = _lock_flags(section, path)
+            note.append(f"# council: {len(flags)} added line(s) name a source outside the public registries "
+                        "or an install script" + (":" if flags else ""))
+            note += [f"#   {f}" for f in flags[:MAX_LOCK_FLAGS]]
+            if len(flags) > MAX_LOCK_FLAGS:
+                note.append(f"#   ... {len(flags) - MAX_LOCK_FLAGS} more in bulk.diff")
+        keep.append(head + b"\n" + "\n".join(note).encode("utf-8") + b"\n")
+        bulk.append(section)
+        moved.append({"path": path, "kind": kind, "bytes": len(section)})
+        line += count
+    return b"".join(keep), b"".join(bulk), moved
+
+
 def collect_change(repo: Path, base: str | None, head: str, shared: Path,
-                   resolved: tuple[str, str, str, str] | None = None) -> dict:
+                   resolved: tuple[str, str, str, str] | None = None, full_diff: bool = False) -> dict:
     # main() resolves the refs once and passes them in, so the seating, the
     # diff and the rule files all come from the same commits even if a fetch
     # moves the base branch during the run.
@@ -539,15 +634,22 @@ def collect_change(repo: Path, base: str | None, head: str, shared: Path,
     # other than the committed change.
     # Submodule pointer changes are shown whatever diff.ignoreSubmodules says.
     # Bytes, not text: a change of line endings must stay visible.
-    proc = subprocess.run(["git", "-C", str(repo), "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-                           "--ignore-submodules=none", "--submodule=short", f"{merge_base}..{head_sha}"],
-                          capture_output=True)
+    cmd = ["git", "-C", str(repo), "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+           "--ignore-submodules=none", "--submodule=short", f"{merge_base}..{head_sha}"]
+    proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:
         raise CouncilError(f"git diff failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
     diff = proc.stdout
     if not diff.strip():
         raise CouncilError(f"nothing to review: {base}...{head} is empty")
     log = git(repo, "log", "--no-decorate", "--format=%h %s%n%n%b", f"{merge_base}..{head_sha}").strip()
+    total, moved = len(diff), []
+    if not full_diff:
+        names = subprocess.run([*cmd, "--name-only", "-z"], capture_output=True).stdout.split(b"\0")
+        diff, bulk, moved = split_bulk(repo, base_tip, diff,
+                                       [n.decode("utf-8", "surrogateescape") for n in names if n])
+        if moved:
+            (shared / "bulk.diff").write_bytes(bulk)
     (shared / "change.diff").write_bytes(diff)
     (shared / "commits.txt").write_text(log + "\n", encoding="utf-8", newline="\n")
     (shared / "references.txt").write_text(reference_index(repo, head_sha, diff), encoding="utf-8", newline="\n")
@@ -557,7 +659,8 @@ def collect_change(repo: Path, base: str | None, head: str, shared: Path,
         "base": base, "head": head, "base_sha": merge_base, "base_tip": base_tip, "head_sha": head_sha,
         "branch": git(repo, "rev-parse", "--abbrev-ref", head, check=False).strip() or head,
         "subject": git(repo, "log", "-1", "--format=%s", head_sha).strip(),
-        "diff_bytes": len(diff),
+        "diff_bytes": total,
+        "moved_to_bulk": [{**m, "path": m["path"].encode("utf-8", "backslashreplace").decode("utf-8")} for m in moved],
         # Only committed work is reviewed; say so when the checkout holds more.
         "uncommitted_work_not_reviewed": bool(git(repo, "status", "--porcelain").strip()),
     }
@@ -760,8 +863,9 @@ def stage_material(shared: Path, tree: Path, rules: list[Path]) -> tuple[Path, l
     """
     material = tree / MATERIAL
     material.mkdir()            # snapshot() removed any copy the head tracked
-    for name in ("change.diff", "commits.txt", "references.txt", "files.txt"):
-        shutil.copyfile(shared / name, material / name)
+    for name in ("change.diff", "bulk.diff", "commits.txt", "references.txt", "files.txt"):
+        if name != "bulk.diff" or (shared / name).is_file():      # written only when something moved
+            shutil.copyfile(shared / name, material / name)
     agents = material / ".agents" / "agents"        # where agy looks, below a folder passed as --add-dir
     agents.mkdir(parents=True)
     (agents / f"{AGY_AGENT}.md").write_text(AGY_AGENT_FILE, encoding="utf-8", newline="\n")
@@ -794,9 +898,25 @@ def rule_files(repo: Path, shared: Path, base_tip: str) -> list[Path]:
     for name in RULE_NAMES:
         if _tracked(repo, base_tip, name):
             copy = rules / f"project-{name}"
-            copy.write_text(git(repo, "show", f"{base_tip}:{name}"), encoding="utf-8", newline="\n")
-            out.append(copy)
+            text = git(repo, "show", f"{base_tip}:{name}")
+            copy.write_text(text, encoding="utf-8", newline="\n")
+            # A file that only imports AGENTS.md adds nothing to read.
+            if not (text.strip() == "@AGENTS.md" and rules / "project-AGENTS.md" in out):
+                out.append(copy)
     return out
+
+
+def rule_entry(path: Path) -> str:
+    """One prompt line for a rule file, with its first and last lines.
+
+    Most CLIs load the global and project rules by themselves. With both ends
+    named, a member can tell that it already holds the file, and that its CLI
+    did not cut it short (agy drops what is past 22,035 bytes without a word).
+    """
+    lines = [ln.strip() for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    if not lines:
+        return f"- {path}"
+    return f"- {path}\n  first line: {lines[0][:120]}\n  last line: {lines[-1][-120:]}"
 
 
 def build_prompt(template: str, repo: Path, change: dict, shared: Path, focus: str,
@@ -831,10 +951,18 @@ def build_prompt(template: str, repo: Path, change: dict, shared: Path, focus: s
         "LOG_FILE": str(shared / "commits.txt"),
         "REFERENCES_FILE": str(shared / "references.txt"),
         "FILES_FILE": str(shared / "files.txt"),
-        "RULE_FILES": "\n".join(f"- {p}" for p in rules) or "- (none found)",
+        "RULE_FILES": "\n".join(rule_entry(p) for p in rules) or "- (none found)",
+        "BULK_NOTE": "The diff is complete: nothing was moved out of it.",
         "INSTRUCTIONS_DIR": str(shared / "rules" / "instructions"),
         "FOCUS": focus.strip() or "No narrower focus was given for this review.",
     }
+    if change.get("moved_to_bulk"):
+        values["BULK_NOTE"] = (
+            f"Large lockfile and generated sections were moved from the diff to {shared / 'bulk.diff'}. Each left a "
+            "stub in the diff: its header, then lines starting with \"# council:\" that give the size and the line "
+            "range. Read a moved section when its stub lists suspicious lines, when no manifest or source change "
+            "in the diff explains it, or when a finding depends on it. Otherwise leave it closed: reading the "
+            "whole diff does not include it, and it does not belong under not_reviewed.")
     unknown = sorted(set(PLACEHOLDER.findall(template)) - set(values))
     if unknown:
         raise CouncilError(f"prompt template has unknown fields: {', '.join(unknown)}")
@@ -1098,9 +1226,9 @@ def reserve(out: Path) -> None:
 
 def review(cfg: Config, members: list[Member], repo: Path, base: str | None, head: str, out: Path,
            focus: str = "", purpose: str = "", runner=execute, dry_run: bool = False,
-           resolved: tuple[str, str, str, str] | None = None) -> dict:
+           resolved: tuple[str, str, str, str] | None = None, full_diff: bool = False) -> dict:
     reserve(out)
-    change = collect_change(repo, base, head, out, resolved)
+    change = collect_change(repo, base, head, out, resolved, full_diff)
     rules = rule_files(repo, out, change["base_tip"])
     tree, touched = snapshot(repo, change, out)
     change["autoloaded_files_changed"] = touched
@@ -1135,6 +1263,10 @@ def render(summary: dict) -> str:
         lines += [f"The change tracks `{c['snapshot_reserved_removed'][0]}/`, the name the runner reserves "
                   "for its review material; it was left out of the snapshot, and the members see it only "
                   "in the diff.", ""]
+    if c.get("moved_to_bulk"):
+        lines += ["Moved out of the diff the members read first, into `bulk.diff`: "
+                  + ", ".join(f"`{m['path']}` ({m['kind']}, {m['bytes']:,} bytes)" for m in c["moved_to_bulk"])
+                  + ". Use `--full-diff` to keep them in.", ""]
     if c.get("uncommitted_work_not_reviewed"):
         lines += ["The checkout has uncommitted or untracked work. It is not part of this review: "
                   "members read a snapshot of the commit above.", ""]
@@ -1211,6 +1343,8 @@ def main(argv: list[str] | None = None, runner=execute) -> int:
     rv.add_argument("--focus", help="narrower focus for the reviewers; @path reads a file")
     rv.add_argument("--adversarial", action="store_true",
                     help="adversarial pass, for auth, billing and data-migration changes")
+    rv.add_argument("--full-diff", action="store_true",
+                    help="keep large lockfile and generated sections in the diff (--adversarial always does)")
     rv.add_argument("--out", help="folder for results (default: a new temp folder)")
     rv.add_argument("--allow-max", action="store_true",
                     help="permit effort = \"max\" (costly; needs the owner's approval)")
@@ -1236,7 +1370,8 @@ def main(argv: list[str] | None = None, runner=execute) -> int:
         out = Path(args.out).resolve() if args.out else Path(tempfile.mkdtemp(
             prefix="council-" + datetime.now().strftime("%Y%m%d-%H%M%S-")))
         summary = review(cfg, seated, repo, args.base, args.head, out, focus,
-                         _text_arg(args.purpose), runner, args.dry_run, resolved)
+                         _text_arg(args.purpose), runner, args.dry_run, resolved,
+                         args.full_diff or args.adversarial)
     except (CouncilError, OSError) as exc:
         print(f"council: {exc}", file=sys.stderr)
         return EXIT_ERROR

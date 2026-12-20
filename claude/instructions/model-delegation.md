@@ -65,6 +65,23 @@ rule file names the line-up:
 - PR body, one line per member: `Council review: <member>@<effort> <verdict>, <n>
   findings (<head sha>)`, with `adversarial` after the effort for that pass, or `Council review: <member> owed: <reason>`. Fix
   each finding or answer it there, naming the member.
+- **Dependency-only PRs get no council** (2026-12-20). The session that
+  handles the PR evaluates it alone. Dependency-only means every changed file
+  is a dependency manifest, a lockfile, or a pinned version or SHA of an
+  action or image, whether Dependabot opened the PR or an agent did to clear
+  an alert. Source, workflow logic, or a committed build artifact in the diff
+  makes it an ordinary PR, with the council. To evaluate:
+  1. Read the whole diff. Only the named packages and what they pull in may
+     change, and each new lockfile source must be the public registry.
+  2. Confirm the new version is a real upstream release, that it clears the
+     advisory (if there is one), and that it meets the 7-day floor (a security
+     fix is exempt).
+  3. Read the release notes between the two versions for breaking changes, and
+     check how the repo uses the package when there are any.
+  4. Require green checks on the head commit.
+  Record it as one PR comment: `Local review: <your model id>, nothing
+  blocking on <head sha>`. If anything is off or you cannot settle a point,
+  run the council on it or leave the PR open and say why.
 - **Do not repeat a review of the same commit.** Before running the council on
   a PR, look in its body and comments for `Council review:` lines that name
   the current head SHA. Skip a member whose line shows the same pass at the

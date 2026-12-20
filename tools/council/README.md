@@ -145,7 +145,7 @@ python -m pytest -q tools/council/tests
   base branch. Copies, because a sandboxed member cannot read your home
   directory.
 - `tree/.council-review/` is where the members read the review material:
-  `change.diff`, `commits.txt`, `references.txt`, `files.txt`, `rules/` and `changed-autoloaded/`, copied
+  `change.diff`, `bulk.diff` (when something moved), `commits.txt`, `references.txt`, `files.txt`, `rules/` and `changed-autoloaded/`, copied
   there from the results folder (whose copies stay as the run's record). It
   sits inside the snapshot because each member's working folder is `tree/`,
   and Codex's read-only sandbox on Windows denies reads outside its working
@@ -179,6 +179,29 @@ Some members (agy) cannot grep. `references.txt` lists, for each function, class
 or type the diff touches, the lines of the head commit that mention it;
 `files.txt` lists every path. It is a text search with caps (60 names, 40 lines
 each), and it says where it was cut.
+
+## Large lockfile and generated sections
+
+A section of 8,000 bytes or more moves from `change.diff` to `bulk.diff` when
+the file is a known lockfile, or when the **base branch's** copy says in its
+first five lines that it is generated and not to be edited. A file that is new,
+or that only the change calls generated, stays. A stub takes the section's
+place: its header, the line counts, and where it is in `bulk.diff`. For a
+lockfile the stub also lists added lines that name a source outside the public
+registries or an install script. The prompt says when to open the moved
+section, and `summary.md` names what moved.
+
+Nothing moves when the rest of the diff would be empty, with `--adversarial`,
+or with `--full-diff`. The lockfile check reads text patterns: it does not
+verify hashes, and a bad package on a public registry passes it.
+
+## Rule files a CLI already loaded
+
+agy and Codex load the global and the project `AGENTS.md` by themselves, and
+Claude Code the global one. The prompt lists each rule file with its first and
+last line, and a member that already holds a document with both does not open it
+again. Both ends, because agy cuts a rule file at 22,035 bytes without saying
+so: a cut copy does not match, and the member reads the file.
 
 ## Token use
 

@@ -9,8 +9,8 @@ council 2026-11-25.
 The user asks to commit, push, or open a PR on one of their repos, and the
 repo has at least one automated reviewer (named in its own `AGENTS.md`; it is
 not necessarily a Claude Code GitHub App). The review council runs before the
-push on every repo either way (`~/.claude/instructions/model-delegation.md`,
-"Review council"). On a repo with no automated reviewer, the council review
+push on every repo either way, except on dependency-only PRs
+(`~/.claude/instructions/model-delegation.md`, "Review council"). On a repo with no automated reviewer, the council review
 of the committed diff stands in for the wait; the last section of this file
 says how, and what to do when no council member can run.
 
@@ -157,7 +157,8 @@ retry.
    it. When the `coderabbit` check exits `0`, comment `@coderabbitai review`
    on the PR once. CodeRabbit does not come back to a limited PR on its own.
 
-**Which PRs skip CodeRabbit.** The council still reviews each of them, and
+**Which PRs skip CodeRabbit.** The council still reviews each of them except
+dependency-only PRs (`model-delegation.md`, "Review council"), and
 the PR body says `CodeRabbit: skipped (<reason>)`. Decide when the PR opens:
 
 - Docs-only and trivial PRs, unless the PR changes a rule other files repeat.

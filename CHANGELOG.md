@@ -3,6 +3,13 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.29.0] - 2026-12-20
+
+- Council reviews use fewer tokens: large lockfile and generated sections move to `bulk.diff` with a stub in the diff, and reviewers skip rule files their CLI already loaded. `--full-diff` turns the first off.
+- Dependency-only pull requests no longer get a council review; the agent handling one evaluates it against a checklist.
+
+AI-Model: claude-opus-5-5
+
 ## [0.28.0] - 2026-12-20
 
 - Security: a change under review can no longer run hooks or plant rules through agy's `.agents/` folders
