@@ -564,9 +564,11 @@ def collect_change(repo: Path, base: str | None, head: str, shared: Path,
 
 
 # A named definition on a line the diff shows (changed or context) or in a hunk header. const/let/var count only
-# at the start of a line: locals would flood the index.
-DEFINED = re.compile(r"\b(?:def|class|function|func|fn|interface|type|struct|enum|trait)\s+([A-Za-z_]\w{3,})"
-                     r"|^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_]\w{3,})")
+# at the start of a line: locals would flood the index. A name of one to three
+# letters counts only before code punctuation, so "type of" in prose does not.
+_NAME = r"([A-Za-z_]\w{3,}|[A-Za-z_]\w{0,2}\b(?=\s*[(:={<]))"
+DEFINED = re.compile(r"\b(?:def|class|function|func|fn|interface|type|struct|enum|trait)\s+" + _NAME
+                     + r"|^(?:export\s+)?(?:const|let|var)\s+" + _NAME)
 MAX_REF_NAMES, MAX_REFS_PER_NAME, MAX_REF_LINE = 60, 40, 200
 
 

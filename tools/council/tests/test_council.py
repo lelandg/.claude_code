@@ -501,6 +501,11 @@ def test_reference_index_ignores_the_users_grep_settings(repo, tmp_path):
     assert "lib.py:1:def compute_total(x):" in text
 
 
+def test_reference_index_takes_short_names_but_not_prose(repo):
+    text = council.reference_index(repo, head_of(repo), b"+def run():\n+const db = 1\n+the type of thing\n")
+    assert "## run (" in text and "## db (" in text and "## of (" not in text
+
+
 def test_agy_error_without_a_response_keeps_its_reason():
     assert council.unwrap_agy('{"status": "ERROR", "error": "quota exceeded"}') == (
         "", "agy reported ERROR: quota exceeded", None)
