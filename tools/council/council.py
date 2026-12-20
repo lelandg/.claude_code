@@ -111,10 +111,12 @@ BULK_MIN_BYTES = 8000
 # that does not come from a public registry, or one that runs code at install time.
 REGISTRY_HOSTS = {"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org",
                   "static.crates.io", "index.crates.io", "rubygems.org", "proxy.golang.org"}
-LOCK_URL = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^/\s\"'@]*@)?([^/\s\"':?#]+)", re.IGNORECASE)
-LOCK_ODD = re.compile(r"\bgit\+|\bgit@|\bgithub:|\bfile:|\blink:|\bhttp://|hasInstallScript|requiresBuild", re.IGNORECASE)
-# Not odd in themselves: npm records each package's home and funding pages.
-LOCK_NOISE = re.compile(r'^\+\s*"?(?:url|funding|homepage)"?\s*:', re.IGNORECASE)
+LOCK_URL = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^/\\?#\s\"'@]*@)*([^/\\?#\s\"':@]+)", re.IGNORECASE)
+LOCK_ODD = re.compile(r"\bgit\+|\bgit@|\bgithub:|\bfile:|\blink:|\bhttp://|hasInstallScript|requiresBuild"
+                      r"|\\[u/]", re.IGNORECASE)     # an escaped character can spell a URL the checks above miss
+# Not odd in itself: npm records each package's funding page. Only when it is all
+# the line holds, and never in Pipfile.lock, where "url" is the package index.
+LOCK_NOISE = re.compile(r'\+\s*"(?:url|funding)": "https://[^"\\]*",?')
 # Cargo writes this for every ordinary crates.io package.
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 MAX_LOCK_FLAGS = 20
@@ -556,10 +558,15 @@ def _generated_at_base(repo: Path, base_tip: str, path: str) -> bool:
     return "generated" in top and "do not edit" in top
 
 
-def _lock_flags(section: bytes) -> list[str]:
+def _lock_flags(section: bytes, path: str) -> list[str]:
+    """Added lines that name an unusual source. A text check: it misses what it has no pattern for."""
+    pipfile = path.lower().endswith("pipfile.lock")
     out = []
-    for line in section.decode("utf-8", "replace").splitlines():
-        if line.startswith("+") and not line.startswith("+++ ") and not LOCK_NOISE.match(line):
+    # Git ends a line at \\n only. str.splitlines() also breaks at \\r and others, and the
+    # rest of such a line has no "+" in front, so it would go unchecked.
+    for line in section.decode("utf-8", "replace").split("\n"):
+        line = " ".join(line.splitlines())
+        if line.startswith("+") and not line.startswith("+++ ") and (pipfile or not LOCK_NOISE.fullmatch(line)):
             text = line.replace(CRATES_IO, "")
             hosts = {h.lower() for h in LOCK_URL.findall(text)}
             if hosts - REGISTRY_HOSTS or LOCK_ODD.search(text):
@@ -603,7 +610,7 @@ def split_bulk(repo: Path, base_tip: str, diff: bytes, paths: list[str]) -> tupl
         count = section.count(b"\n")
         note = [f"# council: {kind}, +{added} -{removed} lines, moved to bulk.diff lines {line}-{line + count - 1}"]
         if kind == "lockfile":
-            flags = _lock_flags(section)
+            flags = _lock_flags(section, path)
             note.append(f"# council: {len(flags)} added line(s) name a source outside the public registries "
                         "or an install script" + (":" if flags else ""))
             note += [f"#   {f}" for f in flags[:MAX_LOCK_FLAGS]]

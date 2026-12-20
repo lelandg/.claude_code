@@ -21,7 +21,7 @@ quota. The previous week's final level was not recorded.
 | 3 | Neon at `medium` by default | No change. `high` reported 18 critical and 148 major findings in 230 completed runs; `medium` is untested |
 | 4 | Skip duplicate rule reads | Fixed. All three default CLIs load the global rules by themselves. The prompt now names each rule file's first and last line, and a member that already holds the file skips it |
 | 5 | Do not review a commit twice | A rule in the delegation guide; no cache. 3 of 118 commits were reviewed twice in 7 days |
-| 6 | Keep lockfiles and generated files out of the diff | Fixed, without hiding them: large sections move to `bulk.diff` and leave a stub with counts and suspicious lockfile lines. Lockfiles were only 1% of the bytes in 159 saved diffs; one generated guide file was most of the rest of the avoidable bulk |
+| 6 | Keep lockfiles and generated files out of the diff | Fixed, without hiding them: large sections move to `bulk.diff` and leave a stub with counts and suspicious lockfile lines. In 159 saved diffs, lockfiles were 1% of the bytes and generated files 12%, in 16 of the reviews, so most reviews gain nothing from this one |
 | 7 | Compact long sessions | Nothing to change. Every turn of any agent resends its context, so this holds for all of them, but a council member is a single run that ends by itself. What the runner controls is the size of the input and the number of turns, which 1, 4 and 6 reduce |
 | 8 | Report tokens | Done in v0.28.0, in `summary.md` |
 

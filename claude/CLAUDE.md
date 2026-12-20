@@ -50,7 +50,7 @@ plugin slash commands: they are user-only, and cloud and project sessions do
 not have them. Every call pins `-m gpt-6-astra` and an explicit effort
 (`-c model_reasoning_effort=<e>`); every review adds `-s read-only`.
 
-- **Council review** (every PR, before it opens) — commit everything first,
+- **Council review** (every PR except dependency-only ones, before it opens) — commit everything first,
   then run the council from the Bash tool (background for a large diff):
   `python /path/to/.claude_code/tools/council/council.py review --repo <repo> --purpose "<PR title and first paragraph>"`
   The seated members come from `~/.config/agents/council.toml` (default

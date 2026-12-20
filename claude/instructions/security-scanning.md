@@ -149,7 +149,8 @@ pagination fails, so a failed query cannot pass for an empty alert list.
 Then:
 
 - **Merge the green ones as you go.** A Dependabot PR that is green and does
-  not touch a deployed artifact is a merge, not a review (`pr_tool.py land`;
+  not touch a deployed artifact needs no council: evaluate it
+  yourself (`model-delegation.md`, "Dependency-only PRs get no council"), then merge (`pr_tool.py land`;
   bot PRs land without a version bump), once its version passes the rules
   above: a security PR takes the lowest version that clears the advisory
   (third bullet below), and a plain version-update PR's release is at least

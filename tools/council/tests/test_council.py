@@ -1229,9 +1229,24 @@ def test_adversarial_reads_the_full_diff(repo, cfg_file, tmp_path):
     ('+      "resolved": "git+ssh://git@github.com/a/b.git#abc",', True),
     ('+source = "git+https://github.com/a/b#abc"', True),
     ('-      "resolved": "https://evil.example/a.tgz",', False),
+    ('+  "resolved": "https://evil.example?@registry.npmjs.org/a.tgz",', True),
+    ('+  "resolved": "https://evil.example#@registry.npmjs.org/a.tgz",', True),
+    ('+  "resolved": "https://evil.example\\\\@registry.npmjs.org/a.tgz",', True),
+    ('+  "resolved": "https://a@b@evil.example/a.tgz",', True),
+    ('+  "resolved": "\\u0068ttps://evil.example/a.tgz",', True),
+    ('+  "url": "https://example.com", "resolved": "https://evil.example/a.tgz",', True),
+    ('+  "version": "1.0.0",\r "resolved": "https://evil.example/a.tgz",\r', True),
+    ('+  "note": "x\u2028", "resolved": "https://evil.example/a.tgz"', True),
 ])
 def test_lockfile_flags(line, odd):
-    assert bool(council._lock_flags(line.encode())) is odd
+    flags = council._lock_flags(line.encode(), "package-lock.json")
+    assert bool(flags) is odd
+    assert all(len(f.splitlines()) == 1 for f in flags)
+
+
+def test_a_pipfile_lock_index_url_is_flagged():
+    line = b'+                "url": "https://evil.example/simple",'
+    assert council._lock_flags(line, "api/Pipfile.lock") and not council._lock_flags(line, "package-lock.json")
 
 
 def test_rule_entries_show_both_ends_and_skip_a_bare_import(repo, tmp_path, monkeypatch):
