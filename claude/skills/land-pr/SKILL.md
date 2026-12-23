@@ -261,9 +261,9 @@ gate.
 reviewer has acted on the PR (once CodeRabbit has, its own review of the head
 is owed and GrepTile's never stands in for it), and its findings are
 threads that block like any other, but it is never owed a review of a new
-head. GrepTile's free plan reviews a PR once when it opens, never re-reviews
-a push, and has no credits until the 1st of the month (Leland, 2026-12-02),
-so waiting for it never ends.
+head. GrepTile reviews a PR once when it becomes ready, never re-reviews a
+push, and runs on a one-time credit grant that can run out (Leland,
+2026-12-23), so expect its review but never wait for one on a new head.
 
 ## Gotchas
 

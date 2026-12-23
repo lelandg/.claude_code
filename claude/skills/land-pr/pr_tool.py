@@ -106,9 +106,9 @@ REVIEWER_BOTS = ["coderabbitai", "greptile-apps",
 REVIEWER_CHECKS = ["coderabbit*", "greptile*"]
 # Advisory reviewers: their review of the head still counts as evidence, and
 # their findings are threads that block like any other, but they are never
-# OWED a review. GrepTile on the free plan reviews a PR once when it opens,
-# does not re-review a push, and runs out of credits until the 1st of the
-# month (Leland, 2026-12-02), so waiting for it on a new head never ends.
+# OWED a review. GrepTile reviews a PR once when it becomes ready, does not
+# re-review a push, and runs on a one-time credit grant that can run out
+# (Leland, 2026-12-23), so waiting for it on a new head never ends.
 ADVISORY_BOTS = ["greptile-apps"]
 ADVISORY_CHECKS = ["greptile*"]
 # How to ask a reviewer for a review of the head it owes, by bot login or
