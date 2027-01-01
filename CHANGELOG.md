@@ -3,6 +3,11 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.29.2] - 2027-01-01
+
+- Setup Studio's security sweep now carries its "land only its own PRs" limit into the plan you copy.
+- Corrected the wording of the PR-owner ledger and the platform of the security-sweep ledger.
+
 ## [0.29.1] - 2027-01-01
 
 - Setup Studio's scheduled routines now match how they run today, and five entries that did not help visitors are gone.
