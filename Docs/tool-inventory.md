@@ -315,7 +315,7 @@ Prefer clicking to reading? The same catalog is in the interactive Setup Studio 
   *Without it:* Only for GitLab users.
 - **PR-owner ledger (pattern)** — A running log where the scheduled PR-owner routine writes, for each run, what it landed, what it left open and why. Agents read it before touching a PR so they do not repeat an approach that already failed.
   Needs: Claude plan · Runs: Written by the PR-owner routine on each run · Get it: `Template: a file headed '# PR owner ledger'; the routine appends one section per run.`
-  *Without it:* Orphaned PRs need an owner with memory. Without the log, the routine retries the same failing fixes every hour.
+  *Without it:* Orphaned PRs need an owner with memory. Without the log, the routine retries the same failing fixes on every run.
 - **unify-agents-global-git-config** — Makes git and commit rules identical across all your repos: scans every repo, shows conflicts as a few questions, then applies one managed block per repo through each repo's normal commit/PR rules.
   Needs: Claude plan · Get it: Copy from github.com/lelandg/.claude_code claude/skills/unify-agents-global-git-config (uses a Workflow script under ~/.claude/workflows)
   *Without it:* Agents in different repos follow different commit and branching rules.
@@ -417,7 +417,7 @@ Prefer clicking to reading? The same catalog is in the interactive Setup Studio 
   Needs: Free tool · Runs: With the machine-updates routine · Get it: List your hosts in ~/.ssh/config, then have the machine-updates routine SSH in and run claude update, pinned npm i -g, and apt-get full-upgrade.
   *Without it:* Remote dev and ops boxes drift and miss security patches unless someone updates them regularly. The rule makes agents responsible for these updates while leaving new machine-scope installs, user/key/firewall changes and production reboots to the human.
 - **Security sweep (Claude scheduled task)** — A scheduled Claude session that reads Dependabot, code scanning, secret scanning and Snyk results for all your repos, fixes what it can through PRs, and lands only the PRs it opened. A ledger file is its memory between runs.
-  Needs: Claude plan · Runs: Nightly (Claude desktop or cloud scheduled task) · Get it: Create it in the Claude desktop app to run on your PC, or with /schedule to run in the cloud, which also works while the PC is off. Needs gh and snyk signed in.
+  Needs: Claude plan · Runs: Nightly (Claude desktop or cloud scheduled task) · Get it: Create it in the Claude desktop app to run on your PC, or with /schedule to run in the cloud, which also works while the PC is off. Tell it to land only the PRs it opened itself. Needs gh and snyk signed in.
   *Without it:* New security alerts wait until someone happens to look.
 - **Security-sweep ledger (pattern)** — A working folder plus ledger.md that the scheduled security sweep reads and writes. It holds a RUNNING lock line, the last-finished time, a table of open alerts carried forward, and the worktrees and clones the sweep created. A sibling runbook.md lists the steps waiting on the human.
   Needs: Claude plan · Runs: Written by the security sweep on each run · Get it: `Template: an empty ledger.md with a 'Last sweep finished' line and an open-items table.`
