@@ -3,6 +3,11 @@
 A plain-English history of what changed in this repository and why. Newest first.
 (Dates match the git history; run `git log --oneline` for the commit-level detail.)
 
+## [0.29.1] - 2027-01-01
+
+- Setup Studio's scheduled routines now match how they run today, and five entries that did not help visitors are gone.
+- A saved plan no longer counts an entry that has left the catalog.
+
 ## [0.29.0] - 2026-12-20
 
 - Council reviews use fewer tokens: large lockfile and generated sections move to `bulk.diff` with a stub in the diff, and reviewers skip rule files their CLI already loaded. `--full-diff` turns the first off.
