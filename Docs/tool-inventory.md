@@ -1,6 +1,6 @@
 # Every tool we use — a beginner's map
 
-A catalog of the 241 tools, routines and settings behind this setup, generated from a read-only inventory of a working Windows + WSL machine (2026-12-13). Entries marked *(pattern)* describe an approach to build for yourself rather than something to download.
+A catalog of the 236 tools, routines and settings behind this setup, generated from a read-only inventory of a working Windows + WSL machine (2026-12-13). Entries marked *(pattern)* describe an approach to build for yourself rather than something to download.
 
 **How to read it.** *Starter* = install on day one. *Intermediate* = once you ship code every week. *Advanced* = when you run several agents and many repos.
 *Needs* says which subscription or account a tool requires. Everything marked *Claude plan* works on Pro or Max with no other AI subscription.
@@ -15,7 +15,7 @@ Prefer clicking to reading? The same catalog is in the interactive Setup Studio 
 | [Security](#security) | 19 | 14 | 4 |
 | [PR & shipping](#pr--shipping) | 4 | 7 | 7 |
 | [Code review](#code-review) | 0 | 9 | 3 |
-| [Scheduled routines](#scheduled-routines) | 4 | 5 | 12 |
+| [Scheduled routines](#scheduled-routines) | 2 | 3 | 11 |
 | [Multi-model (Codex/Antigravity/Copilot)](#multi-model-codexantigravitycopilot) | 0 | 9 | 5 |
 | [Docs & knowledge](#docs--knowledge) | 8 | 7 | 8 |
 | [Writing & content](#writing--content) | 7 | 1 | 3 |
@@ -313,7 +313,7 @@ Prefer clicking to reading? The same catalog is in the interactive Setup Studio 
 - **gitlab** — GitLab integration: merge requests, pipelines, issues.
   Needs: Free tool · Get it: `/plugin install gitlab@claude-plugins-official`
   *Without it:* Only for GitLab users.
-- **PR-owner ledger (pattern)** — A running log where the hourly PR-owner routine writes, for each run, what it landed, what it left open and why. Agents read it before touching a PR so they do not repeat an approach that already failed.
+- **PR-owner ledger (pattern)** — A running log where the scheduled PR-owner routine writes, for each run, what it landed, what it left open and why. Agents read it before touching a PR so they do not repeat an approach that already failed.
   Needs: Claude plan · Runs: Written by the PR-owner routine on each run · Get it: `Template: a file headed '# PR owner ledger'; the routine appends one section per run.`
   *Without it:* Orphaned PRs need an owner with memory. Without the log, the routine retries the same failing fixes every hour.
 - **unify-agents-global-git-config** — Makes git and commit rules identical across all your repos: scans every repo, shows conflicts as a few questions, then applies one managed block per repo through each repo's normal commit/PR rules.
@@ -368,42 +368,27 @@ Prefer clicking to reading? The same catalog is in the interactive Setup Studio 
 
 ### Starter
 
-- **Weekly backup of files outside git (pattern)** — A weekly job that copies config and notes that are not in any git repo to cloud storage.
-  Needs: Free tool · Runs: Weekly (Task Scheduler or cron) · Get it: `Google Drive for desktop backup, or a Task Scheduler / cron entry running your own copy script.`
-  *Without it:* Config and notes outside git are lost with the disk otherwise.
-- **Organize screenshots weekly (Claude cloud routine)** — A weekly scheduled task that runs the organize-screenshots skill to file a screenshots folder into per-month subfolders.
-  Needs: Claude plan · Runs: Weekly (Claude scheduled task) · Get it: Install the organize-screenshots plugin skill, then /schedule a weekly run pointing at your own screenshots folder.
-  *Without it:* Agents are told to read 'the newest screenshot'; a tidy folder keeps that fast and unambiguous.
 - **Runbook Server (Task Scheduler \Runbook\Server)** — Keeps the local runbook web page (http://127.0.0.1:8765) running; the scheduler restarts it if it stops.
   Needs: Free tool · Runs: Windows Task Scheduler, repeat every 5 min (PT5M), one instance, plus a Startup-folder launcher. macOS: LaunchAgent KeepAlive; Linux: systemd user service Restart=always. · Get it: `Installed by runbook's install.py (same repo as the Processor).`
   *Without it:* The page is how you see and answer everything agents are waiting on.
-- **Weekly security workflow (GitHub Actions security.yml)** — A GitHub Actions workflow copied into every repo from the secure-repo-template. It runs free scanners (gitleaks for leaked secrets, npm audit / osv-scanner style dependency checks) on every PR, every push to main, and once a week on a timer so newly published advisories against unchanged code are still caught.
-  Needs: Free tool · Runs: GitHub schedule: cron '17 11 * * 1' (Mondays 11:17 UTC) in most repos; '23 11 * * 1' (Mondays 11:23 UTC) in ~22 copies. Plus pull_request, push to main, workflow_dispatch. · Get it: Start new repos from secure-repo-template, or copy .github/workflows/security.yml from it (actions pinned to SHAs; uses pull_request, never pull_request_target).
-  *Without it:* Vulnerabilities get published against code nobody touched; a weekly timer catches them.
-
-### Intermediate
-
 - **CI security workflow (.github/workflows/security.yml)** — A GitHub Actions workflow with five checks: gitleaks, osv-scanner, zizmor, npm audit and npm audit signatures. It runs on every pull request, every push to main, weekly, and on demand. Actions are pinned to commit SHAs and it ignores any suppression a pull request tries to add.
   Needs: Free tool · Runs: GitHub schedule: weekly, Mondays 11:17 UTC (plus every PR, push to main, and workflow_dispatch) · Get it: Copy from secure-repo-template; change 'push: branches: [main]' if the default branch is master. Needs .nvmrc at the root.
   *Without it:* Catches secrets from contributors without the hook, vulnerable dependencies and vulnerable GitHub Actions; the weekly run catches new advisories against unchanged code.
-- **CodeQL weekly scan (c64cast)** — GitHub's free code-scanning (CodeQL) workflow, run weekly in one repo to find security bugs in the source code.
-  Needs: Free tool · Runs: GitHub schedule: cron '24 3 * * 1' (Mondays 03:24 UTC). · Get it: `GitHub repo > Security > Code scanning > Set up CodeQL (default setup) or add the codeql.yml workflow.`
-  *Without it:* Catches injection and similar bugs that dependency scanners cannot see.
+
+### Intermediate
+
 - **Docs freshness pass (Claude cloud routine)** — A monthly Claude cloud task that compares your docs or knowledge-base repo with what actually shipped in the product repo, and updates stale pages.
   Needs: Claude plan · Runs: Monthly, last day of the month (Claude cloud routine) · Get it: `Create with /schedule, attach your docs repo and product repo as sources.`
   *Without it:* Docs drift away from the code; a monthly pass keeps runbooks trustworthy.
 - **One-shot follow-up reminders (Claude cloud run-once tasks)** — Short-lived cloud tasks an agent schedules for itself to check back later, e.g. 're-request a CodeRabbit review after the rate limit resets' or 'check whether the deploy succeeded'. They fire once and switch off.
-  Needs: Claude plan · Runs: Run-once at a set time; all five found have already fired (ended_reason run_once_fired). · Get it: `Built into Claude Code: the agent creates them with the /schedule skill (one-time run).`
+  Needs: Claude plan · Runs: Once, at a set time · Get it: `Built into Claude Code: the agent creates them with the /schedule skill (one-time run).`
   *Without it:* Lets an agent wait out a rate limit or deploy without you having to remember to come back.
 - **Runbook Processor (Task Scheduler \Runbook\Processor)** — Runs the runbook tool's processor every hour. It starts Claude Code headless (claude -p) to check which waiting-on-a-human items you marked done and verifies them.
-  Needs: Claude plan · Runs: Windows Task Scheduler, repeat every 1 hour (PT1H) from 2026-12-05 00:00; also runs on demand when Submit is pressed on the page (--reason submit). macOS: LaunchAgent StartInterval 3600; Linux: systemd user timer. · Get it: `git clone https://github.com/lelandg/runbook ; python install.py --dry-run then python install.py`
+  Needs: Claude plan · Runs: Windows Task Scheduler, repeat every 1 hour (PT1H); also runs on demand when Submit is pressed on the page (--reason submit). macOS: LaunchAgent StartInterval 3600; Linux: systemd user timer. · Get it: `git clone https://github.com/lelandg/runbook ; python install.py --dry-run then python install.py`
   *Without it:* Without it, finished human steps are never verified and the queue of things waiting on you goes stale.
 
 ### Advanced
 
-- **Bump plugin SHAs (claude-plugins-official fork workflow)** — A scheduled workflow in a fork of the official Claude plugins marketplace that bumps pinned plugin commit SHAs weekly.
-  Needs: Free tool · Runs: GitHub schedule: cron '23 7 * * 1' (Mondays 07:23 UTC) + workflow_dispatch. · Get it: `Comes with the upstream claude-plugins-official repo; not something a beginner needs.`
-  *Without it:* Upstream maintenance workflow; listed for completeness.
 - **Config drift check (pattern)** — Compares infrastructure and app configuration with the expected state each weekday morning. Silent when clean; opens a GitHub issue and posts a chat message when something changed.
   Needs: Free tool · Runs: Weekdays, morning (systemd timer or cloud routine) · Get it: `Run on an always-on machine (systemd timer or a Claude cloud routine); report through GitHub issues.`
   *Without it:* Unreviewed config changes are how outages and security holes slip in.
@@ -414,7 +399,7 @@ Prefer clicking to reading? The same catalog is in the interactive Setup Studio 
   Needs: Free tool · Runs: Three times a day · Get it: `A small script or Claude cloud routine using gh; post to your team chat.`
   *Without it:* Created after PRs rotted open or merged into dead branches unnoticed.
 - **doc-all-projects** — Sweeps every registered project and regenerates its user docs if they are stale, one parallel agent per project, then commits the results.
-  Needs: Claude plan · Runs: Not verified as scheduled; designed to be run as a sweep · Get it: `Copy from github.com/lelandg/.claude_code; needs your own ~/.claude/my-projects.yaml`
+  Needs: Claude plan · Runs: On demand, or on a schedule you choose · Get it: `Copy from github.com/lelandg/.claude_code; needs your own ~/.claude/my-projects.yaml`
   *Without it:* Docs across many repos go stale one by one.
 - **Hook test workflow (.github/workflows/githooks.yml)** — Runs the git hooks' own test suite and shellcheck in CI on every change, so a broken hook is noticed before it silently stops protecting commits.
   Needs: Free tool · Runs: Every PR and push to main; manual · Get it: `Copy from secure-repo-template together with Scripts/githooks/.`
@@ -422,18 +407,18 @@ Prefer clicking to reading? The same catalog is in the interactive Setup Studio 
 - **Machine updates routine (Claude cloud routine)** — A scheduled Claude task that updates software you already have installed (pinned npm globals, 'claude update', OS packages where allowed) on your PC, WSL and any remote dev boxes, and reports problems. Anything new, destructive or security-related (users, keys, firewall, DNS) is handed back to you.
   Needs: Claude plan · Runs: Daily or monthly (Claude cloud routine) · Get it: `Create with /schedule; needs an environment that can SSH to your own hosts.`
   *Without it:* Outdated tools are a common source of vulnerabilities and odd breakage across machines.
-- **PR owner routine (security sweep + PR landing)** — A recurring Claude Code session run by the Claude desktop app. Each run checks every repo for new security alerts (Dependabot, code scanning, secret scanning, advisories, Snyk), opens fix PRs, and then lands every green pull request you or your own bots opened, using land-pr. PRs opened by anyone else are written up for you instead of merged. It keeps a ledger between runs.
-  Needs: Claude plan · Runs: Every 1-2 hours (Claude desktop scheduled task) · Get it: Create it in Claude desktop Scheduled tasks (or /schedule) from the prompt in the mirror; needs gh signed in and the land-pr skill.
-  *Without it:* Without it, green PRs sit open and rot, and new security alerts wait until someone happens to look.
+- **PR owner routine (lands ready PRs)** — A recurring Claude Code session run by the Claude desktop app. Each run lands every green pull request you or your own bots opened, using land-pr, and closes leftover auto-fix drafts. PRs opened by anyone else are written up for you instead of merged. It keeps a log between runs.
+  Needs: Claude plan · Runs: Daily or every few hours (Claude desktop scheduled task) · Get it: Install the land-pr skill and sign in to gh. Then create a scheduled task in the Claude desktop app that runs land-pr and writes up other people's PRs for you.
+  *Without it:* Green PRs sit open and rot.
 - **Recurring repo security sweep (pattern)** — A read-only loop over all your repos that counts open high/critical Dependabot alerts, secret-scanning alerts and Dependabot PRs, so a scheduled agent can fix what has a fix under the same merge gates.
-  Needs: Free tool · Runs: Pattern only; whether a live schedule runs it was not verified in this area · Get it: `Copy the gh loop from agent-guide 9.6 into a scheduled agent; add a lock and a notes file.`
+  Needs: Free tool · Runs: Daily or weekly, your choice · Get it: `Copy the gh loop from agent-guide 9.6 into a scheduled agent; add a lock and a notes file.`
   *Without it:* Alerts with no Dependabot PR (transitive deps, no fixed version) are otherwise never seen.
-- **Remote host updates (pattern)** — Agents also keep remote Linux machines up to date over SSH: Claude Code, global npm tools, and OS packages (apt full-upgrade) where the login has sudo. Some hosts are reached through a small per-host admin wrapper command. Production hosts reboot only when their runbook allows. A daily 'Machine updates' routine does this work.
+- **Remote host updates (pattern)** — Agents also keep remote Linux machines up to date over SSH: Claude Code, global npm tools, and OS packages (apt full-upgrade) where the login has sudo. Some hosts are reached through a small per-host admin wrapper command. Production hosts reboot only when their runbook allows. A scheduled 'Machine updates' routine does this work.
   Needs: Free tool · Runs: With the machine-updates routine · Get it: List your hosts in ~/.ssh/config, then have the machine-updates routine SSH in and run claude update, pinned npm i -g, and apt-get full-upgrade.
   *Without it:* Remote dev and ops boxes drift and miss security patches unless someone updates them regularly. The rule makes agents responsible for these updates while leaving new machine-scope installs, user/key/firewall changes and production reboots to the human.
-- **Security sweep (Claude cloud routine)** — A Claude cloud scheduled task (formerly called a routine) that runs the same security sweep in the cloud: it reads Dependabot, code scanning, secret scanning and Snyk results for all your repos, fixes what it can through PRs, and lands ready PRs. A ledger file is its memory between runs.
-  Needs: Claude plan · Runs: Weekly or more often (Claude cloud routine) · Get it: `Create with /schedule or claude.ai scheduled tasks; give it an environment with gh and snyk.`
-  *Without it:* Keeps the security sweep running even when the desktop PC is asleep or off.
+- **Security sweep (Claude scheduled task)** — A scheduled Claude session that reads Dependabot, code scanning, secret scanning and Snyk results for all your repos, fixes what it can through PRs, and lands only the PRs it opened. A ledger file is its memory between runs.
+  Needs: Claude plan · Runs: Nightly (Claude desktop or cloud scheduled task) · Get it: Create it in the Claude desktop app to run on your PC, or with /schedule to run in the cloud, which also works while the PC is off. Needs gh and snyk signed in.
+  *Without it:* New security alerts wait until someone happens to look.
 - **Security-sweep ledger (pattern)** — A working folder plus ledger.md that the scheduled security sweep reads and writes. It holds a RUNNING lock line, the last-finished time, a table of open alerts carried forward, and the worktrees and clones the sweep created. A sibling runbook.md lists the steps waiting on the human.
   Needs: Claude plan · Runs: Written by the security sweep on each run · Get it: `Template: an empty ledger.md with a 'Last sweep finished' line and an open-items table.`
   *Without it:* The routine uses the ledger to avoid overlapping runs, to know what is new since the last sweep, and to carry unfinished alerts forward. Without it, every run starts from zero or two runs collide.

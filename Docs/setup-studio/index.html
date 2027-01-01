@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Setup Studio</title>
-<meta name="claude:search" content="A planner for setting up Claude Code the way an experienced team works. Pick your subscriptions and level, add tools and scheduled routines from a catalog of about 245 entries, review each proposed change with its risk, and keep a history with undo. Works like a setup wizard or package picker; Claude explains any tool on request.">
+<meta name="claude:search" content="A planner for setting up Claude Code the way an experienced team works. Pick your subscriptions and level, add tools and scheduled routines from a catalog of about 236 entries, review each proposed change with its risk, and keep a history with undo. Works like a setup wizard or package picker; Claude explains any tool on request.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -164,6 +164,7 @@ const platOk=i=>{const p=String(i.plat||'all');if(p==='all'||p==='unknown')retur
   return (p.includes('windows')&&['windows','wsl'].includes(S.plat))||(p.includes('wsl/linux')&&['wsl','linux'].includes(S.plat))||(p.includes('mac')&&!p.includes('not macos')&&S.plat==='mac')};
 const fits=i=>owned(i)&&platOk(i)&&TIERS.indexOf(i.tier)<=S.lvl;
 const inPlan=id=>S.plan.some(p=>p.id===id);
+const shown=()=>S.plan.filter(p=>BY[p.id]); // a saved plan can hold ids the catalog has since dropped: never show or count those
 
 function snap(){return JSON.stringify({subs:S.subs,plat:S.plat,lvl:S.lvl,plan:S.plan})}
 function act(label,fn){
@@ -199,11 +200,10 @@ function item(i){
   <div class="act"><button class="${has?'':'p'}" data-add="${esc(i.id)}">${has?'Remove':'Add'}</button>${sample?`<button data-ask="${esc(i.id)}">Explain</button>`:''}</div></div>`;
 }
 function renderPlan(){
-  const ok=S.plan.filter(p=>p.ok).length;
-  $('#plan').innerHTML=S.plan.length?S.plan.map(p=>{const i=BY[p.id];if(!i)return'';const r=riskOf(i);
+  const plan=shown(),ok=plan.filter(p=>p.ok).length,ready=ALL.length>0; // the plan text needs the catalog
+  $('#plan').innerHTML=plan.length||(!ready&&S.plan.length)?plan.map(p=>{const i=BY[p.id],r=riskOf(i);
     return `<li><input type="checkbox" aria-label="Approve ${esc(i.name)}" data-ok="${esc(i.id)}" ${p.ok?'checked':''}><div><b>${esc(i.name)}</b><br><span class="risk r${r}">${RLBL[r]}</span> <span class="status">${esc(i.kind)}</span></div><button class="x" data-add="${esc(i.id)}" aria-label="Remove ${esc(i.name)}">✕</button></li>`}).join('')
     :'<p class="empty">Empty. Add a pack or a single tool.</p>';
-  const ready=ALL.length>0; // the plan text needs the catalog
   $('#copy').disabled=!ok||!ready;$('#copy').textContent=!ready?'Loading the catalog…':ok?`Copy plan (${ok} approved)`:'Approve a change to copy';
   $('#undo').disabled=!hist.length;$('#redo').disabled=!redo.length;
   $('#out').textContent=planText();
@@ -212,8 +212,8 @@ function renderHist(){
   $('#hist').innerHTML=hist.length?hist.slice(0,30).map((h,n)=>`<li><span>${esc(h.label)}<time>${esc(h.t)}</time></span>${n?`<button class="x" data-back="${n}">Go back here</button>`:''}</li>`).join(''):'<p class="empty">No changes yet.</p>';
 }
 function renderStats(){
-  const f=ALL.filter(fits);
-  $('#stats').innerHTML=[[ALL.length,'tools in the catalog'],[f.length,'fit what you have'],[S.plan.length,'in your plan'],[S.plan.filter(p=>p.ok).length,'approved']].map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
+  const f=ALL.filter(fits),plan=shown();
+  $('#stats').innerHTML=[[ALL.length,'tools in the catalog'],[f.length,'fit what you have'],[plan.length,'in your plan'],[plan.filter(p=>p.ok).length,'approved']].map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
 }
 function render(){renderSubs();renderPacks();renderList();renderPlan();renderHist();renderStats()}
 
